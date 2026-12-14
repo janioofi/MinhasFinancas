@@ -1,0 +1,957 @@
+package com.janioofi.minhasfinancas
+
+import android.os.Bundle
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.ViewModelProvider
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import com.janioofi.minhasfinancas.data.*
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val repository = FinanceRepository(FinanceDatabase.get(this).dao())
+        val viewModel = ViewModelProvider(this, FinanceViewModelFactory(repository))[FinanceViewModel::class.java]
+        setContent { AppTheme { FinanceApp(viewModel) } }
+    }
+}
+
+private val Navy = Color(0xFF183A64)
+private val Primary = Color(0xFF1769E0)
+private val Background = Color(0xFFF4F7FB)
+
+@Composable
+fun AppTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = lightColorScheme(primary = Primary, secondary = Color(0xFF12A594), background = Background, surface = Color.White, onSurface = Navy), content = content)
+}
+
+private data class Destination(val label: String, val icon: ImageVector)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FinanceApp(viewModel: FinanceViewModel) {
+    val context = LocalContext.current
+    val appSettings = remember(context) { AppSettings(context.applicationContext) }
+    var credentials by remember { mutableStateOf<SavedCredentials?>(null) }
+    var loadingCredentials by remember { mutableStateOf(true) }
+    var credentialError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(appSettings) {
+        try {
+            credentials = appSettings.loadCredentials()
+        } catch (error: Exception) {
+            credentialError = error.localizedMessage ?: "Não foi possível carregar o login salvo."
+        } finally {
+            loadingCredentials = false
+        }
+    }
+
+    when {
+        loadingCredentials -> Box(
+            Modifier.fillMaxSize().background(Background),
+            contentAlignment = Alignment.Center
+        ) { CircularProgressIndicator() }
+        credentials == null -> LoginScreen(
+            viewModel = viewModel,
+            appSettings = appSettings,
+            initialError = credentialError,
+            onLogin = { credentials = it }
+        )
+        else -> MainFinanceContent(viewModel, credentials!!)
+    }
+}
+
+@Composable
+private fun LoginScreen(
+    viewModel: FinanceViewModel,
+    appSettings: AppSettings,
+    initialError: String?,
+    onLogin: (SavedCredentials) -> Unit
+) {
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var message by remember(initialError) { mutableStateOf(initialError) }
+    var connecting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Box(
+        Modifier.fillMaxSize().background(Background).padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(shape = RoundedCornerShape(22.dp), color = Color.White) {
+            Column(
+                Modifier.fillMaxWidth().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Icon(Icons.Default.AccountBalanceWallet, null, tint = Primary, modifier = Modifier.size(42.dp))
+                Text("Entrar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Informe seu usuário PostgreSQL. O schema usado será o mesmo nome do usuário.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF667085)
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it.lowercase(Locale.ROOT) },
+                    label = { Text("Usuário") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !connecting
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Senha") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !connecting,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+                Text(
+                    "Após o primeiro acesso, o login é salvo criptografado neste aparelho.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF667085)
+                )
+                message?.let {
+                    Text(it, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall)
+                }
+                Button(
+                    onClick = {
+                        val login = username.trim()
+                        val enteredPassword = password
+                        password = ""
+                        message = null
+                        if (!login.matches(Regex("[a-z_][a-z0-9_]{0,62}"))) {
+                            message = "Usuário inválido. Use letras minúsculas, números e sublinhado."
+                            return@Button
+                        }
+                        if (enteredPassword.isBlank()) {
+                            message = "Informe a senha PostgreSQL."
+                            return@Button
+                        }
+                        scope.launch {
+                            connecting = true
+                            try {
+                                val settings = PostgresSettings(username = login, schema = login)
+                                viewModel.testDatabaseConnection(settings, enteredPassword)
+                                viewModel.synchronize(settings, enteredPassword)
+                                appSettings.saveCredentials(login, enteredPassword)
+                                onLogin(SavedCredentials(login, enteredPassword))
+                            } catch (error: Exception) {
+                                message = "Não foi possível entrar: ${error.localizedMessage ?: "erro de conexão"}"
+                            } finally {
+                                connecting = false
+                            }
+                        }
+                    },
+                    enabled = !connecting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (connecting) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Conectando e carregando dados...")
+                    } else {
+                        Icon(Icons.Default.Login, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Entrar e sincronizar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCredentials) {
+    var selected by remember { mutableIntStateOf(0) }
+    var showingHistory by remember { mutableStateOf(false) }
+    var showExpense by remember { mutableStateOf(false) }
+    var expenseEdit by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var showCategory by remember { mutableStateOf(false) }
+    var categoryEdit by remember { mutableStateOf<CategoryEntity?>(null) }
+    val expenses by viewModel.expenses.collectAsState(initial = emptyList())
+    val categories by viewModel.categories.collectAsState(initial = emptyList())
+    val destinations = listOf(Destination("Início", Icons.Default.Home), Destination("Relatórios", Icons.Default.BarChart), Destination("Categorias", Icons.Default.Category), Destination("Ajustes", Icons.Default.Settings))
+
+    Scaffold(
+        containerColor = Background,
+        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Color.White), title = { Text(if (showingHistory) "Todos os gastos" else destinations[selected].label, fontWeight = FontWeight.Bold) }, navigationIcon = { if (showingHistory) IconButton(onClick = { showingHistory = false }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) } }) },
+        floatingActionButton = {
+            if (!showingHistory && (selected == 0 || selected == 2)) FloatingActionButton(onClick = {
+                if (selected == 0) { expenseEdit = null; showExpense = true } else { categoryEdit = null; showCategory = true }
+            }, containerColor = Primary) { Icon(Icons.Default.Add, null, tint = Color.White) }
+        },
+        bottomBar = {
+            if (!showingHistory) NavigationBar(containerColor = Color.White) {
+                destinations.forEachIndexed { index, item -> NavigationBarItem(selected == index, { selected = index }, { Icon(item.icon, null) }, label = { Text(item.label) }) }
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (showingHistory) {
+                HistoryScreen(expenses, categories, viewModel) { expenseEdit = it; showExpense = true }
+            } else when (selected) {
+                0 -> Dashboard(expenses, categories, viewModel, { expenseEdit = null; showExpense = true }, { expenseEdit = it; showExpense = true }, { showingHistory = true })
+                1 -> ReportsScreen(expenses, categories)
+                2 -> CategoriesScreen(categories, expenses, viewModel, { categoryEdit = null; showCategory = true }, { categoryEdit = it; showCategory = true })
+                3 -> SettingsScreen(viewModel, credentials)
+            }
+        }
+    }
+
+    if (showExpense) ExpenseDialog(categories, expenseEdit, viewModel, { showExpense = false }, { showCategory = true })
+    if (showCategory) CategoryDialog(categoryEdit, viewModel) { showCategory = false }
+}
+
+fun brl(cents: Long): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pt-BR")).format(BigDecimal.valueOf(cents, 2))
+fun categoryColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF94A3B8))
+
+private fun categoryIcon(key: String): ImageVector = when (key) {
+    "restaurant" -> Icons.Default.Restaurant
+    "transport" -> Icons.Default.DirectionsCar
+    "home" -> Icons.Default.Home
+    "health" -> Icons.Default.MedicalServices
+    "leisure" -> Icons.Default.SportsEsports
+    "education" -> Icons.Default.School
+    else -> Icons.Default.Category
+}
+
+internal fun amountToCents(value: String): Long? {
+    val normalized = value.trim().replace("R$", "", ignoreCase = true).replace(" ", "")
+        .let { if (it.contains(',')) it.replace(".", "").replace(',', '.') else it }
+    if (normalized.isBlank()) return null
+    return runCatching {
+        BigDecimal(normalized).setScale(2, RoundingMode.UNNECESSARY).movePointRight(2).longValueExact()
+    }.getOrNull()
+}
+
+internal fun sanitizeMoneyInput(value: String): String {
+    val result = StringBuilder()
+    var separatorSeen = false
+    var fractionDigits = 0
+    value.forEach { char ->
+        when {
+            char.isDigit() && (!separatorSeen || fractionDigits < 2) -> {
+                result.append(char)
+                if (separatorSeen) fractionDigits++
+            }
+            (char == '.' || char == ',') && !separatorSeen -> {
+                if (result.isEmpty()) result.append('0')
+                result.append(',')
+                separatorSeen = true
+            }
+        }
+    }
+    return result.toString()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DatePickerField(value: String, label: String, onDateSelected: (String) -> Unit) {
+    var showPicker by remember { mutableStateOf(false) }
+    val selectedDateMillis = value.takeIf { it.isNotBlank() }
+        ?.let { runCatching { LocalDate.parse(it).toEpochDay() * 86_400_000L }.getOrNull() }
+    val pickerState = key(value) { rememberDatePickerState(initialSelectedDateMillis = selectedDateMillis) }
+    OutlinedTextField(
+        value = value.takeIf { it.isNotBlank() }
+            ?.let { runCatching { LocalDate.parse(it).format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) }.getOrDefault(it) }
+            .orEmpty(),
+        onValueChange = {},
+        label = { Text(label) },
+        placeholder = { Text("Selecionar data") },
+        readOnly = true,
+        trailingIcon = {
+            IconButton(onClick = { showPicker = true }) {
+                Icon(Icons.Default.CalendarMonth, contentDescription = "Selecionar data")
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+            .clickable { showPicker = true },
+        singleLine = true
+    )
+    if (showPicker) {
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { millis ->
+                        onDateSelected(LocalDate.ofEpochDay(millis / 86_400_000L).toString())
+                    }
+                    showPicker = false
+                }) { Text("Confirmar") }
+            },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("Cancelar") } }
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+}
+
+@Composable
+fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onAdd: () -> Unit, onEdit: (ExpenseEntity) -> Unit, onAllExpenses: () -> Unit) {
+    val month = YearMonth.now()
+    val monthExpenses = expenses.filter { it.expenseDate.take(7) == month.toString() }
+    val total = monthExpenses.sumOf { it.amountCents }
+    val previous = month.minusMonths(1)
+    val previousTotal = expenses.filter { it.expenseDate.take(7) == previous.toString() }.sumOf { it.amountCents }
+    val variation = if (previousTotal == 0L) null else (total - previousTotal).toFloat() / previousTotal * 100
+
+    LazyColumn(contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(shape = RoundedCornerShape(20.dp), color = Color.White) {
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${month.month.getDisplayName(TextStyle.FULL, Locale("pt", "BR")).replaceFirstChar { it.uppercase() }} ${month.year}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f)); Surface(color = Color(0xFFEAF2FF), shape = RoundedCornerShape(12.dp)) { Text("Este mês", Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium, color = Primary) }
+                    }
+                    Spacer(Modifier.height(16.dp)); Text("Total de gastos", color = Color(0xFF667085))
+                    Text(brl(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Navy)
+                    variation?.let { Text(if (it >= 0) "▲ ${String.format(Locale.US, "%.1f", it)}% em relação ao mês anterior" else "▼ ${String.format(Locale.US, "%.1f", -it)}% em relação ao mês anterior", style = MaterialTheme.typography.bodySmall, color = if (it > 0) Color(0xFFC2410C) else Color(0xFF15803D)) }
+                    Spacer(Modifier.height(8.dp))
+                    val pendingCount = expenses.count { it.syncState != "SYNCED" }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CloudOff, null, tint = Color(0xFFB54708), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (pendingCount > 0) "$pendingCount alterações salvas neste aparelho; sincronização pendente"
+                            else "Dados atualizados neste aparelho",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9A3412)
+                        )
+                    }
+                }
+            }
+        }
+        item { SectionTitle("Gastos por categoria") }
+        item {
+            val totals = monthExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+            if (totals.isEmpty()) EmptyState("Ainda não há gastos", "Adicione seu primeiro lançamento usando o botão +.", Icons.Default.ReceiptLong)
+            else CategoryDonut(categories, totals)
+        }
+        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Últimos gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); TextButton(onClick = onAllExpenses) { Text("Ver todos →") } } }
+        val recent = monthExpenses.take(8)
+        if (recent.isEmpty()) item { EmptyState("Nenhum lançamento", "Os gastos deste mês aparecerão aqui.", Icons.Default.AddCard) }
+        else items(recent) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
+    }
+}
+
+@Composable
+fun CategoryDonut(categories: List<CategoryEntity>, totals: Map<String, Long>) {
+    val total = totals.values.sum().coerceAtLeast(1)
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Canvas(Modifier.size(132.dp).padding(8.dp)) {
+                var start = -90f
+                totals.forEach { (id, value) ->
+                    val sweep = value.toFloat() / total * 360f
+                    drawArc(categoryColor(categories.firstOrNull { it.id == id }?.colorHex ?: "#94A3B8"), start, sweep, false, style = Stroke(28.dp.toPx(), cap = StrokeCap.Butt)); start += sweep
+                }
+            }
+            Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                totals.entries.sortedByDescending { it.value }.take(6).forEach { entry ->
+                    val category = categories.firstOrNull { it.id == entry.key }
+                    val percent = entry.value.toFloat() / total * 100
+                    Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(9.dp).clip(CircleShape).background(categoryColor(category?.colorHex ?: "#94A3B8"))); Spacer(Modifier.width(8.dp)); Text(category?.name ?: "Sem categoria", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); Text("${String.format(Locale.US, "%.0f", percent)}%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+@Composable
+fun ExpenseRow(expense: ExpenseEntity, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onEdit: () -> Unit) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    val category = categories.firstOrNull { it.id == expense.categoryId }
+    Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(categoryColor(category?.colorHex ?: "#94A3B8")), contentAlignment = Alignment.Center) { Icon(categoryIcon(category?.iconKey.orEmpty()), null, tint = Color.White) }
+            Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(expense.title, fontWeight = FontWeight.SemiBold); Text("${expense.expenseDate} • ${category?.name ?: "Sem categoria"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085)) }
+            Text(brl(expense.amountCents), fontWeight = FontWeight.Bold); IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, null, tint = Color(0xFF98A2B3)) }
+        }
+    }
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("Excluir gasto?") }, text = { Text("Esta despesa será removida do histórico e das somas.") }, confirmButton = { TextButton(onClick = { viewModel.deleteExpense(expense.id); confirmDelete = false }) { Text("Excluir") } }, dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } })
+}
+
+@Composable
+fun EmptyState(title: String, subtitle: String, icon: ImageVector) {
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) { Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(icon, null, tint = Primary, modifier = Modifier.size(36.dp)); Spacer(Modifier.height(8.dp)); Text(title, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085), textAlign = TextAlign.Center) } }
+}
+
+@Composable
+fun HistoryScreen(
+    expenses: List<ExpenseEntity>,
+    categories: List<CategoryEntity>,
+    viewModel: FinanceViewModel,
+    onEdit: (ExpenseEntity) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var fromDate by remember { mutableStateOf("") }
+    var toDate by remember { mutableStateOf("") }
+    var minimum by remember { mutableStateOf("") }
+    var maximum by remember { mutableStateOf("") }
+    var selectedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var sort by remember { mutableStateOf("Mais recentes") }
+    var sortMenu by remember { mutableStateOf(false) }
+
+    val minCents = amountToCents(minimum)
+    val maxCents = amountToCents(maximum)
+    val dateError = listOf(fromDate, toDate).any { value ->
+        value.isNotBlank() && runCatching { LocalDate.parse(value) }.isFailure
+    }
+    val filterError = when {
+        dateError -> "Use datas válidas no formato AAAA-MM-DD."
+        minimum.isNotBlank() && minCents == null -> "Valor mínimo inválido."
+        maximum.isNotBlank() && maxCents == null -> "Valor máximo inválido."
+        minCents != null && maxCents != null && minCents > maxCents -> "O valor mínimo não pode superar o máximo."
+        fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate -> "A data inicial não pode ser posterior à final."
+        else -> null
+    }
+    val filtered = if (filterError != null) emptyList() else expenses.asSequence()
+        .filter { query.isBlank() || it.title.contains(query, true) || it.description.contains(query, true) }
+        .filter { fromDate.isBlank() || it.expenseDate >= fromDate }
+        .filter { toDate.isBlank() || it.expenseDate <= toDate }
+        .filter { selectedCategories.isEmpty() || it.categoryId in selectedCategories }
+        .filter { minCents == null || it.amountCents >= minCents }
+        .filter { maxCents == null || it.amountCents <= maxCents }
+        .toList()
+        .let { list ->
+            when (sort) {
+                "Maior valor" -> list.sortedByDescending { it.amountCents }
+                "Menor valor" -> list.sortedBy { it.amountCents }
+                "Título" -> list.sortedBy { it.title.lowercase(Locale.ROOT) }
+                else -> list.sortedWith(compareByDescending<ExpenseEntity> { it.expenseDate }.thenByDescending { it.updatedAt })
+            }
+        }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            OutlinedTextField(
+                query, { query = it }, modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Buscar por título ou descrição") },
+                leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true,
+                shape = RoundedCornerShape(24.dp)
+            )
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    AssistChip(onClick = {
+                        val today = LocalDate.now()
+                        fromDate = today.toString()
+                        toDate = today.toString()
+                    }, label = { Text("Hoje") })
+                }
+                item {
+                    AssistChip(onClick = {
+                        val today = LocalDate.now()
+                        fromDate = today.minusDays(6).toString()
+                        toDate = today.toString()
+                    }, label = { Text("Últimos 7 dias") })
+                }
+                item {
+                    AssistChip(onClick = {
+                        val today = LocalDate.now()
+                        fromDate = today.withDayOfMonth(1).toString()
+                        toDate = today.toString()
+                    }, label = { Text("Este mês") })
+                }
+                item {
+                    AssistChip(onClick = {
+                        val today = LocalDate.now()
+                        fromDate = today.withDayOfYear(1).toString()
+                        toDate = today.toString()
+                    }, label = { Text("Este ano") })
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { DatePickerField(fromDate, "De") { fromDate = it } }
+                Box(Modifier.weight(1f)) { DatePickerField(toDate, "Até") { toDate = it } }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(minimum, { minimum = sanitizeMoneyInput(it) }, label = { Text("Valor mínimo") }, prefix = { Text("R$") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(maximum, { maximum = sanitizeMoneyInput(it) }, label = { Text("Valor máximo") }, prefix = { Text("R$") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    OutlinedButton(onClick = { sortMenu = true }) { Icon(Icons.Default.Sort, null); Spacer(Modifier.width(6.dp)); Text(sort) }
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        listOf("Mais recentes", "Maior valor", "Menor valor", "Título").forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = { sort = option; sortMenu = false })
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("${filtered.size} despesas", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        filterError?.let { message ->
+            item { Text(message, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+        }
+        item { Text("Categorias", fontWeight = FontWeight.SemiBold) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(categories.filter { !it.isArchived }) { category ->
+                    FilterChip(
+                        selected = category.id in selectedCategories,
+                        onClick = {
+                            selectedCategories = if (category.id in selectedCategories) selectedCategories - category.id else selectedCategories + category.id
+                        },
+                        label = { Text(category.name) }
+                    )
+                }
+            }
+        }
+        item {
+            TextButton(onClick = {
+                query = ""; fromDate = ""; toDate = ""; minimum = ""; maximum = ""; selectedCategories = emptySet(); sort = "Mais recentes"
+            }) { Text("Limpar filtros") }
+        }
+        if (filtered.isEmpty()) item { EmptyState("Nenhuma despesa encontrada", "Ajuste ou limpe os filtros para ver outros gastos.", Icons.Default.SearchOff) }
+        else items(filtered, key = { it.id }) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
+    }
+}
+
+@Composable
+fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>) {
+    val context = LocalContext.current
+    val today = remember { LocalDate.now() }
+    var fromDate by remember { mutableStateOf(today.withDayOfMonth(1).toString()) }
+    var toDate by remember { mutableStateOf(today.toString()) }
+    var minimum by remember { mutableStateOf("") }
+    var maximum by remember { mutableStateOf("") }
+    var selectedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
+    val minCents = amountToCents(minimum)
+    val maxCents = amountToCents(maximum)
+    val filterError = when {
+        minimum.isNotBlank() && minCents == null -> "Valor mínimo inválido."
+        maximum.isNotBlank() && maxCents == null -> "Valor máximo inválido."
+        minCents != null && maxCents != null && minCents > maxCents -> "O valor mínimo não pode superar o máximo."
+        fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate -> "A data inicial não pode ser posterior à final."
+        else -> null
+    }
+    val reportExpenses = if (filterError != null) emptyList() else expenses.filter { expense ->
+        (fromDate.isBlank() || expense.expenseDate >= fromDate) &&
+            (toDate.isBlank() || expense.expenseDate <= toDate) &&
+            (selectedCategories.isEmpty() || expense.categoryId in selectedCategories) &&
+            (minCents == null || expense.amountCents >= minCents) &&
+            (maxCents == null || expense.amountCents <= maxCents)
+    }
+    val totals = reportExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+    val reportMonth = toDate.takeIf { it.isNotBlank() }
+        ?.let { runCatching { YearMonth.from(LocalDate.parse(it)) }.getOrNull() }
+        ?: YearMonth.now()
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val csv = buildString {
+                    appendLine("data;titulo;descricao;categoria;valor")
+                    reportExpenses.forEach { expense ->
+                        val category = categories.firstOrNull { it.id == expense.categoryId }?.name.orEmpty()
+                        val amount = BigDecimal.valueOf(expense.amountCents, 2).toPlainString().replace('.', ',')
+                        appendLine(listOf(expense.expenseDate, expense.title, expense.description, category, amount).joinToString(";") { csvField(it) })
+                    }
+                }
+                context.contentResolver.openOutputStream(uri)?.use { it.write(("\uFEFF" + csv).toByteArray(Charsets.UTF_8)) }
+                    ?: error("Não foi possível abrir o arquivo escolhido.")
+            }.onSuccess { exportStatus = "CSV exportado." }
+                .onFailure { exportStatus = "Falha ao exportar CSV: ${it.localizedMessage ?: "erro de arquivo"}" }
+        }
+    }
+    val pdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val pdf = createReportPdf(reportMonth, reportExpenses, categories)
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { pdf.writeTo(it) }
+                        ?: error("Não foi possível abrir o arquivo escolhido.")
+                } finally {
+                    pdf.close()
+                }
+            }.onSuccess { exportStatus = "PDF exportado." }
+                .onFailure { exportStatus = "Falha ao exportar PDF: ${it.localizedMessage ?: "erro de arquivo"}" }
+        }
+    }
+    val currentTotal = reportExpenses.sumOf { it.amountCents }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { SectionTitle("Filtros do relatório") }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    AssistChip(onClick = {
+                        val month = YearMonth.now()
+                        fromDate = month.atDay(1).toString()
+                        toDate = LocalDate.now().toString()
+                    }, label = { Text("Este mês") })
+                }
+                item {
+                    AssistChip(onClick = {
+                        val month = YearMonth.now().minusMonths(1)
+                        fromDate = month.atDay(1).toString()
+                        toDate = month.atEndOfMonth().toString()
+                    }, label = { Text("Mês anterior") })
+                }
+                item {
+                    AssistChip(onClick = { fromDate = ""; toDate = "" }, label = { Text("Todo o período") })
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { DatePickerField(fromDate, "De") { fromDate = it } }
+                Box(Modifier.weight(1f)) { DatePickerField(toDate, "Até") { toDate = it } }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(minimum, { minimum = sanitizeMoneyInput(it) }, label = { Text("Valor mínimo") }, prefix = { Text("R$") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(maximum, { maximum = sanitizeMoneyInput(it) }, label = { Text("Valor máximo") }, prefix = { Text("R$") }, modifier = Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+        }
+        item { Text("Categorias", fontWeight = FontWeight.SemiBold) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(categories.filter { !it.isArchived }) { category ->
+                    FilterChip(
+                        selected = category.id in selectedCategories,
+                        onClick = {
+                            selectedCategories = if (category.id in selectedCategories) selectedCategories - category.id
+                            else selectedCategories + category.id
+                        },
+                        label = { Text(category.name) }
+                    )
+                }
+            }
+        }
+        item {
+            TextButton(onClick = {
+                fromDate = ""
+                toDate = ""
+                minimum = ""
+                maximum = ""
+                selectedCategories = emptySet()
+            }) { Text("Limpar filtros") }
+        }
+        filterError?.let { message ->
+            item { Text(message, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+        }
+        item { Text("${reportExpenses.size} despesas no período", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085)) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { csvLauncher.launch("meu-financeiro-${reportMonth}.csv") }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.TableView, null); Spacer(Modifier.width(6.dp)); Text("Exportar CSV") }
+                OutlinedButton(onClick = { pdfLauncher.launch("relatorio-${reportMonth}.pdf") }, modifier = Modifier.weight(1f)) { Icon(Icons.Default.PictureAsPdf, null); Spacer(Modifier.width(6.dp)); Text("Exportar PDF") }
+            }
+        }
+        exportStatus?.let { status -> item { Text(status, style = MaterialTheme.typography.bodySmall, color = if (status.startsWith("Falha")) Color(0xFFB42318) else Color(0xFF15803D)) } }
+        item { Surface(shape = RoundedCornerShape(18.dp), color = Navy) { Column(Modifier.fillMaxWidth().padding(20.dp)) { Text("Total do período", color = Color.White.copy(alpha = 0.75f)); Text(brl(currentTotal), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(if (fromDate.isBlank() && toDate.isBlank()) "Todo o período" else "${fromDate.ifBlank { "Início" }} até ${toDate.ifBlank { "Hoje" }}", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall) } } }
+        item { SectionTitle("Evolução mensal") }
+        item { MonthlyBarChart(reportExpenses, reportMonth) }
+        item { SectionTitle("Por categoria") }
+        if (totals.isEmpty()) {
+            item { EmptyState("Sem dados", "Não há despesas no período selecionado.", Icons.Default.BarChart) }
+        } else {
+            item { CategoryDonut(categories, totals) }
+            totals.entries.sortedByDescending { it.value }.forEach { entry ->
+                val category = categories.firstOrNull { it.id == entry.key }
+                item {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Color.White) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(categoryColor(category?.colorHex ?: "#94A3B8")))
+                            Spacer(Modifier.width(12.dp))
+                            Text(category?.name ?: "Sem categoria", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text(brl(entry.value), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthlyBarChart(expenses: List<ExpenseEntity>, selectedMonth: YearMonth) {
+    val months = (5 downTo 0).map { selectedMonth.minusMonths(it.toLong()) }
+    val totals = months.associateWith { month ->
+        expenses.filter { it.expenseDate.take(7) == month.toString() }.sumOf { it.amountCents }
+    }
+    val max = (totals.values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Row(
+            Modifier.fillMaxWidth().height(148.dp).padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            months.forEach { month ->
+                val value = totals[month] ?: 0L
+                val fraction = value.toFloat() / max
+                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    Box(
+                        Modifier.width(22.dp).height((4f + 84f * fraction).dp)
+                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                            .background(if (month == selectedMonth) Primary else Color(0xFFB7D0F8))
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(month.month.getDisplayName(TextStyle.SHORT, Locale.forLanguageTag("pt-BR")).replace(".", ""), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CategoriesScreen(categories: List<CategoryEntity>, expenses: List<ExpenseEntity>, viewModel: FinanceViewModel, onAdd: () -> Unit, onEdit: (CategoryEntity) -> Unit) {
+    var pendingArchive by remember { mutableStateOf<CategoryEntity?>(null) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFFEAF2FF)) { Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Category, null, tint = Primary); Spacer(Modifier.width(10.dp)); Column { Text("Suas categorias", fontWeight = FontWeight.Bold); Text("Crie categorias de acordo com o seu dia a dia.", style = MaterialTheme.typography.bodySmall) } } } }
+        if (categories.isEmpty()) item { EmptyState("Nenhuma categoria", "Crie sua primeira categoria. Ela será usada nos novos gastos.", Icons.Default.Category) }
+        items(categories) { category ->
+            val categoryExpenses = expenses.filter { it.categoryId == category.id }
+            val monthTotal = categoryExpenses.filter { it.expenseDate.take(7) == YearMonth.now().toString() }.sumOf { it.amountCents }
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+                Row(Modifier.fillMaxWidth().clickable { onEdit(category) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(categoryColor(category.colorHex)), contentAlignment = Alignment.Center) { Icon(categoryIcon(category.iconKey), null, tint = Color.White) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(category.name, fontWeight = FontWeight.SemiBold)
+                        Text("${categoryExpenses.size} gastos • ${brl(monthTotal)} neste mês", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                        if (category.isArchived) Text("Arquivada", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB54708))
+                    }
+                    IconButton(onClick = { onEdit(category) }) { Icon(Icons.Default.Edit, null) }
+                    TextButton(onClick = {
+                        if (category.isArchived) viewModel.restoreCategory(category.id)
+                        else pendingArchive = category
+                    }) { Text(if (category.isArchived) "Reativar" else "Arquivar") }
+                }
+            }
+        }
+    }
+    pendingArchive?.let { category ->
+        AlertDialog(
+            onDismissRequest = { pendingArchive = null },
+            title = { Text("Arquivar ${category.name}?") },
+            text = { Text("Ela não poderá ser escolhida em novos gastos. O histórico e os relatórios existentes serão preservados.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.archiveCategory(category.id)
+                    pendingArchive = null
+                }) { Text("Arquivar") }
+            },
+            dismissButton = { TextButton(onClick = { pendingArchive = null }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+fun SettingsScreen(viewModel: FinanceViewModel, credentials: SavedCredentials) {
+    var result by remember { mutableStateOf<String?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Conta conectada", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(credentials.username, style = MaterialTheme.typography.bodyLarge, color = Navy)
+                    Text(
+                        "As credenciais ficam salvas criptografadas neste aparelho. Para removê-las, use Limpar dados nas configurações do Android ou desinstale o app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF667085)
+                    )
+                    Button(
+                        enabled = !syncing,
+                        onClick = {
+                            scope.launch {
+                                syncing = true
+                                result = null
+                                try {
+                                    val settings = PostgresSettings(
+                                        username = credentials.username,
+                                        schema = credentials.username
+                                    )
+                                    val summary = viewModel.synchronize(settings, credentials.password)
+                                    result = "Sincronizado: ${summary.categories} categorias e ${summary.expenses} despesas enviadas; dados remotos carregados em lotes."
+                                } catch (error: Exception) {
+                                    result = "Falha na sincronização: ${error.localizedMessage ?: "erro PostgreSQL"}"
+                                } finally {
+                                    syncing = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.CloudSync, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (syncing) "Sincronizando em lotes..." else "Sincronizar agora")
+                    }
+                    result?.let { Text(it, color = if (it.startsWith("Sincronizado")) Color(0xFF15803D) else Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFFFFF7ED)) {
+                Row(Modifier.padding(16.dp)) {
+                    Icon(Icons.Default.CloudOff, null, tint = Color(0xFFC2410C))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Modo local / offline", fontWeight = FontWeight.Bold, color = Color(0xFF9A3412))
+                        Text("Despesas e categorias são salvas primeiro no Room. Os dados remotos são importados em lotes de até 250 registros.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A3412))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, viewModel: FinanceViewModel, onClose: () -> Unit, onCreateCategory: () -> Unit) {
+    var amount by remember(expense) { mutableStateOf(if (expense == null) "" else BigDecimal.valueOf(expense.amountCents, 2).toPlainString().replace('.', ',')) }
+    var title by remember(expense) { mutableStateOf(expense?.title ?: "") }
+    var description by remember(expense) { mutableStateOf(expense?.description ?: "") }
+    var date by remember(expense) { mutableStateOf(expense?.expenseDate ?: LocalDate.now().toString()) }
+    var categoryId by remember(expense, categories) { mutableStateOf(expense?.categoryId ?: categories.firstOrNull { !it.isArchived }?.id ?: "") }
+    var validation by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (expense == null) "Novo gasto" else "Editar gasto") }, text = {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 430.dp)) {
+            item { OutlinedTextField(amount, { amount = sanitizeMoneyInput(it) }, label = { Text("Valor *") }, prefix = { Text("R$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()) }
+            item { OutlinedTextField(title, { title = it }, label = { Text("Título *") }, modifier = Modifier.fillMaxWidth()) }
+            item { Text("Categoria *", style = MaterialTheme.typography.labelMedium) }
+            if (categories.none { !it.isArchived }) item { OutlinedButton(onClick = onCreateCategory, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Criar primeira categoria") } }
+            else item { LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(categories.filter { !it.isArchived || it.id == expense?.categoryId }) { category -> FilterChip(categoryId == category.id, { categoryId = category.id }, label = { Text(category.name + if (category.isArchived) " (arquivada)" else "") }) } } }
+            item { DatePickerField(date, "Data *") { date = it } }
+            item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+            if (validation.isNotBlank()) item { Text(validation, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+        }
+    }, confirmButton = { TextButton(onClick = {
+        val cents = amountToCents(amount)
+        if (cents == null || cents <= 0) validation = "Informe um valor válido, positivo e com até duas casas decimais."
+        else if (title.isBlank()) validation = "Informe o título da despesa."
+        else if (categoryId.isBlank()) validation = "Selecione uma categoria."
+        else scope.launch {
+            val error = if (expense == null) viewModel.addExpense(categoryId, title, description, cents, date)
+                else viewModel.updateExpense(expense.id, categoryId, title, description, cents, date)
+            if (error == null) onClose() else validation = error
+        }
+    }) { Text(if (expense == null) "Salvar gasto" else "Salvar alterações") } }, dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } })
+}
+
+@Composable
+fun CategoryDialog(category: CategoryEntity?, viewModel: FinanceViewModel, onClose: () -> Unit) {
+    var name by remember(category) { mutableStateOf(category?.name ?: "") }
+    var color by remember(category) { mutableStateOf(category?.colorHex ?: "#FF7A45") }
+    var iconKey by remember(category) { mutableStateOf(category?.iconKey ?: "category") }
+    var validation by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
+    val colors = listOf("#FF7A45", "#4F8DF7", "#12A594", "#F06A8A", "#8B5CF6", "#64748B")
+    val icons = listOf("category", "restaurant", "transport", "home", "health", "leisure", "education")
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (category == null) "Nova categoria" else "Editar categoria") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(name, { name = it }, label = { Text("Nome da categoria") }, modifier = Modifier.fillMaxWidth())
+            Text("Ícone", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(icons) { key ->
+                    IconButton(onClick = { iconKey = key }) {
+                        Icon(categoryIcon(key), contentDescription = key, tint = if (iconKey == key) Primary else Color(0xFF667085))
+                    }
+                }
+            }
+            Text("Cor", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(colors) { hex -> Box(Modifier.size(42.dp).clip(CircleShape).background(categoryColor(hex)).clickable { color = hex }, contentAlignment = Alignment.Center) { if (color == hex) Icon(Icons.Default.Check, null, tint = Color.White) } } }
+            if (validation.isNotBlank()) Text(validation, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall)
+        }
+    }, confirmButton = { TextButton(onClick = {
+        if (name.isBlank()) validation = "Informe o nome da categoria."
+        else scope.launch {
+            val error = if (category == null) viewModel.addCategory(name, color, iconKey)
+                else viewModel.updateCategory(category.id, name, color, iconKey)
+            if (error == null) onClose() else validation = error
+        }
+    }) { Text("Salvar") } }, dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } })
+}
+
+private fun csvField(value: String): String = "\"${value.replace("\"", "\"\"")}\""
+
+private fun createReportPdf(month: YearMonth, expenses: List<ExpenseEntity>, categories: List<CategoryEntity>): PdfDocument {
+    val document = PdfDocument()
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 20f; isFakeBoldText = true; color = android.graphics.Color.rgb(24, 58, 100) }
+    val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = android.graphics.Color.DKGRAY }
+    val lines = buildList {
+        add("Total de despesas: ${brl(expenses.sumOf { it.amountCents })}")
+        add("Lançamentos: ${expenses.size}")
+        add("")
+        add("Data | Título | Categoria | Valor")
+        expenses.forEach { expense ->
+            val category = categories.firstOrNull { it.id == expense.categoryId }?.name ?: "Sem categoria"
+            add("${expense.expenseDate} | ${expense.title.take(48)} | ${category.take(24)} | ${brl(expense.amountCents)}")
+        }
+    }
+
+    lines.chunked(48).ifEmpty { listOf(emptyList()) }.forEachIndexed { index, pageLines ->
+        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
+        val canvas = page.canvas
+        if (index == 0) {
+            canvas.drawText("Relatório de despesas", 40f, 48f, titlePaint)
+            canvas.drawText("${month.month.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR"))} ${month.year}", 40f, 70f, bodyPaint)
+        } else {
+            canvas.drawText("Relatório de despesas (continuação)", 40f, 48f, titlePaint)
+        }
+        var y = 104f
+        pageLines.forEach { line ->
+            canvas.drawText(line.take(100), 40f, y, bodyPaint)
+            y += 14f
+        }
+        document.finishPage(page)
+    }
+    return document
+}
