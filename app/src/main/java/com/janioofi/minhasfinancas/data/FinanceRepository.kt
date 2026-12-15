@@ -7,6 +7,8 @@ class FinanceRepository(private val dao: FinanceDao) {
     val categories = dao.activeCategories()
     val allCategories = dao.allCategories()
     val expenses = dao.activeExpenses()
+    val creditCards = dao.allCreditCards()
+    val cardPayments = dao.allCardPayments()
 
     suspend fun synchronize(client: PostgresDirectClient): SyncSummary = client.synchronize(dao)
 
@@ -39,6 +41,42 @@ class FinanceRepository(private val dao: FinanceDao) {
         return null
     }
     suspend fun deleteExpense(id: String) = dao.softDeleteExpense(id)
+
+    suspend fun addCreditCard(name: String): String? {
+        val normalizedName = name.trim()
+        if (normalizedName.isBlank() || normalizedName.length > 60) return "O nome do cartão deve ter entre 1 e 60 caracteres."
+        if (dao.creditCardNameCount(normalizedName) > 0) return "Já existe um cartão com esse nome."
+        dao.upsertCreditCard(CreditCardEntity(UUID.randomUUID().toString(), normalizedName))
+        return null
+    }
+
+    suspend fun updateCreditCard(id: String, name: String): String? {
+        val normalizedName = name.trim()
+        if (normalizedName.isBlank() || normalizedName.length > 60) return "O nome do cartão deve ter entre 1 e 60 caracteres."
+        if (dao.creditCardNameCount(normalizedName, id) > 0) return "Já existe um cartão com esse nome."
+        dao.updateCreditCard(id, normalizedName)
+        return null
+    }
+
+    suspend fun archiveCreditCard(id: String) = dao.setCreditCardArchived(id, true)
+    suspend fun restoreCreditCard(id: String) = dao.setCreditCardArchived(id, false)
+
+    suspend fun addCardPayment(cardId: String, amountCents: Long, paidDate: String): String? {
+        if (dao.creditCardById(cardId) == null) return "Selecione um cartão válido."
+        if (amountCents <= 0) return "O valor da fatura deve ser maior que zero."
+        if (runCatching { LocalDate.parse(paidDate) }.isFailure) return "Informe uma data válida."
+        dao.upsertCreditCardPayment(
+            CreditCardPaymentEntity(UUID.randomUUID().toString(), cardId, amountCents, paidDate)
+        )
+        return null
+    }
+
+    suspend fun updateCardPayment(id: String, amountCents: Long, paidDate: String): String? {
+        if (amountCents <= 0) return "O valor da fatura deve ser maior que zero."
+        if (runCatching { LocalDate.parse(paidDate) }.isFailure) return "Informe uma data válida."
+        dao.updateCardPayment(id, amountCents, paidDate)
+        return null
+    }
 
     private fun validateExpense(title: String, description: String, amountCents: Long, date: String): String? {
         if (amountCents <= 0) return "O valor deve ser maior que zero."

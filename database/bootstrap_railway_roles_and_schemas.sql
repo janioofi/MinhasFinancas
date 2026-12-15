@@ -43,6 +43,26 @@ CREATE TABLE expenses (
     deleted_at TIMESTAMPTZ
 );
 CREATE INDEX ix_expenses_date ON expenses (expense_date DESC) WHERE deleted_at IS NULL;
+CREATE TABLE credit_cards (
+    id UUID PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX uq_credit_cards_name ON credit_cards (lower(name));
+CREATE TABLE credit_card_payments (
+    id UUID PRIMARY KEY,
+    card_id UUID NOT NULL REFERENCES credit_cards(id),
+    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    paid_date DATE NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_credit_card_payments_paid_date ON credit_card_payments (paid_date DESC);
+CREATE INDEX ix_credit_card_payments_card_id ON credit_card_payments (card_id);
 RESET ROLE;
 
 SET ROLE mariana;
@@ -71,6 +91,26 @@ CREATE TABLE expenses (
     deleted_at TIMESTAMPTZ
 );
 CREATE INDEX ix_expenses_date ON expenses (expense_date DESC) WHERE deleted_at IS NULL;
+CREATE TABLE credit_cards (
+    id UUID PRIMARY KEY,
+    name VARCHAR(60) NOT NULL,
+    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX uq_credit_cards_name ON credit_cards (lower(name));
+CREATE TABLE credit_card_payments (
+    id UUID PRIMARY KEY,
+    card_id UUID NOT NULL REFERENCES credit_cards(id),
+    amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    paid_date DATE NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_credit_card_payments_paid_date ON credit_card_payments (paid_date DESC);
+CREATE INDEX ix_credit_card_payments_card_id ON credit_card_payments (card_id);
 RESET ROLE;
 
 -- psql prompts for the passwords without adding them to shell history.
