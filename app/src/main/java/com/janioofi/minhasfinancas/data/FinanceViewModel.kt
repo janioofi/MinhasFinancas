@@ -8,6 +8,8 @@ import kotlinx.coroutines.launch
 class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() {
     val expenses = repository.expenses
     val categories = repository.allCategories
+    val creditCards = repository.creditCards
+    val cardPayments = repository.cardPayments
 
     suspend fun testDatabaseConnection(settings: PostgresSettings, password: String): String {
         val secret = password.toCharArray()
@@ -50,6 +52,15 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     fun deleteExpense(id: String) {
         viewModelScope.launch { repository.deleteExpense(id) }
     }
+
+    suspend fun addCreditCard(name: String) = repository.addCreditCard(name)
+    suspend fun updateCreditCard(id: String, name: String) = repository.updateCreditCard(id, name)
+    fun archiveCreditCard(id: String) { viewModelScope.launch { repository.archiveCreditCard(id) } }
+    fun restoreCreditCard(id: String) { viewModelScope.launch { repository.restoreCreditCard(id) } }
+    suspend fun addCardPayment(cardId: String, amountCents: Long, paidDate: String) =
+        repository.addCardPayment(cardId, amountCents, paidDate)
+    suspend fun updateCardPayment(id: String, amountCents: Long, paidDate: String) =
+        repository.updateCardPayment(id, amountCents, paidDate)
 }
 
 class FinanceViewModelFactory(private val repository: FinanceRepository) : ViewModelProvider.Factory {

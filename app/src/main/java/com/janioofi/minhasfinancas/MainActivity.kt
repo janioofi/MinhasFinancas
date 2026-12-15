@@ -1,13 +1,20 @@
 package com.janioofi.minhasfinancas
 
 import android.os.Bundle
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -174,7 +181,6 @@ private fun LoginScreen(
                             try {
                                 val settings = PostgresSettings(username = login, schema = login)
                                 viewModel.testDatabaseConnection(settings, enteredPassword)
-                                viewModel.synchronize(settings, enteredPassword)
                                 appSettings.saveCredentials(login, enteredPassword)
                                 onLogin(SavedCredentials(login, enteredPassword))
                             } catch (error: Exception) {
@@ -194,7 +200,7 @@ private fun LoginScreen(
                     } else {
                         Icon(Icons.Default.Login, null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Entrar e sincronizar")
+                        Text("Entrar")
                     }
                 }
             }
@@ -205,23 +211,125 @@ private fun LoginScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCredentials) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var selected by remember { mutableIntStateOf(0) }
     var showingHistory by remember { mutableStateOf(false) }
     var showExpense by remember { mutableStateOf(false) }
     var expenseEdit by remember { mutableStateOf<ExpenseEntity?>(null) }
     var showCategory by remember { mutableStateOf(false) }
     var categoryEdit by remember { mutableStateOf<CategoryEntity?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    var syncMessage by remember { mutableStateOf<String?>(null) }
+    var syncJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var voiceDraft by remember { mutableStateOf<ParsedVoiceExpense?>(null) }
+    var voiceMessage by remember { mutableStateOf<String?>(null) }
+    var showAddMenu by remember { mutableStateOf(false) }
     val expenses by viewModel.expenses.collectAsState(initial = emptyList())
     val categories by viewModel.categories.collectAsState(initial = emptyList())
-    val destinations = listOf(Destination("Início", Icons.Default.Home), Destination("Relatórios", Icons.Default.BarChart), Destination("Categorias", Icons.Default.Category), Destination("Ajustes", Icons.Default.Settings))
+    val creditCards by viewModel.creditCards.collectAsState(initial = emptyList())
+    val cardPayments by viewModel.cardPayments.collectAsState(initial = emptyList())
+    val startSync by rememberUpdatedState(newValue = {
+        if (syncJob?.isActive != true) {
+            syncJob = scope.launch {
+                syncing = true
+                syncMessage = null
+                try {
+                    val settings = PostgresSettings(
+                        username = credentials.username,
+                        schema = credentials.username
+                    )
+                    val summary = viewModel.synchronize(settings, credentials.password)
+                    syncMessage = "Sincronizado: ${summary.categories} categorias, ${summary.expenses} gastos, ${summary.creditCards} cartões e ${summary.cardPayments} faturas."
+                } catch (error: Exception) {
+                    syncMessage = "Falha na sincronização automática: ${error.localizedMessage ?: "erro PostgreSQL"}"
+                } finally {
+                    syncing = false
+                }
+            }
+        }
+    })
+    DisposableEffect(lifecycleOwner, credentials.username) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) startSync()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startSync()
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (spoken.isNullOrBlank()) {
+                voiceMessage = "Não consegui reconhecer a fala. Tente novamente ou preencha manualmente."
+            } else {
+                val parsed = VoiceExpenseParser.parse(spoken, categories)
+                val selectedCategory = parsed.categoryId
+                val amount = parsed.amountCents
+                val date = parsed.date
+                if (parsed.title.isNotBlank() && selectedCategory != null && amount != null && date != null) {
+                    scope.launch {
+                        val error = viewModel.addExpense(selectedCategory, parsed.title, "", amount, date)
+                        voiceMessage = error ?: "Gasto de ${brl(amount)} adicionado. Você poderá editá-lo pelo histórico."
+                    }
+                } else {
+                    voiceDraft = parsed
+                    expenseEdit = null
+                    showExpense = true
+                }
+            }
+        }
+    }
+    fun startVoiceEntry() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Diga o gasto, valor, data e categoria")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            voiceMessage = "Este aparelho não tem um serviço de reconhecimento de voz disponível."
+        }
+    }
+    val destinations = listOf(
+        Destination("Início", Icons.Default.Home),
+        Destination("Relatórios", Icons.Default.BarChart),
+        Destination("Categorias", Icons.Default.Category),
+        Destination("Ajustes", Icons.Default.Settings),
+        Destination("Cartões", Icons.Default.CreditCard)
+    )
 
     Scaffold(
         containerColor = Background,
         topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Color.White), title = { Text(if (showingHistory) "Todos os gastos" else destinations[selected].label, fontWeight = FontWeight.Bold) }, navigationIcon = { if (showingHistory) IconButton(onClick = { showingHistory = false }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) } }) },
         floatingActionButton = {
-            if (!showingHistory && (selected == 0 || selected == 2)) FloatingActionButton(onClick = {
-                if (selected == 0) { expenseEdit = null; showExpense = true } else { categoryEdit = null; showCategory = true }
-            }, containerColor = Primary) { Icon(Icons.Default.Add, null, tint = Color.White) }
+            if (!showingHistory && (selected == 0 || selected == 2)) {
+                Box {
+                    FloatingActionButton(onClick = {
+                        if (selected == 0) showAddMenu = true
+                        else { categoryEdit = null; showCategory = true }
+                    }, containerColor = Primary) { Icon(Icons.Default.Add, null, tint = Color.White) }
+                    DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Adicionar gasto") },
+                            leadingIcon = { Icon(Icons.Default.Add, null) },
+                            onClick = {
+                                showAddMenu = false
+                                voiceDraft = null
+                                expenseEdit = null
+                                showExpense = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Adicionar com IA • voz") },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                            onClick = { showAddMenu = false; startVoiceEntry() }
+                        )
+                    }
+                }
+            }
         },
         bottomBar = {
             if (!showingHistory) NavigationBar(containerColor = Color.White) {
@@ -236,13 +344,22 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
                 0 -> Dashboard(expenses, categories, viewModel, { expenseEdit = null; showExpense = true }, { expenseEdit = it; showExpense = true }, { showingHistory = true })
                 1 -> ReportsScreen(expenses, categories)
                 2 -> CategoriesScreen(categories, expenses, viewModel, { categoryEdit = null; showCategory = true }, { categoryEdit = it; showCategory = true })
-                3 -> SettingsScreen(viewModel, credentials)
+                3 -> SettingsScreen(viewModel, credentials, syncing, syncMessage, startSync)
+                4 -> CreditCardsScreen(creditCards, cardPayments, viewModel)
             }
         }
     }
 
-    if (showExpense) ExpenseDialog(categories, expenseEdit, viewModel, { showExpense = false }, { showCategory = true })
-    if (showCategory) CategoryDialog(categoryEdit, viewModel) { showCategory = false }
+    if (showExpense) ExpenseDialog(categories, expenseEdit, viewModel, { showExpense = false; voiceDraft = null }, { showCategory = true }, voiceDraft)
+    if (showCategory) CategoryDialog(categoryEdit, categories, viewModel) { showCategory = false }
+    voiceMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { voiceMessage = null },
+            title = { Text(if (message.startsWith("Gasto de")) "Gasto adicionado" else "Lançamento por voz") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { voiceMessage = null }) { Text("OK") } }
+        )
+    }
 }
 
 fun brl(cents: Long): String = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pt-BR")).format(BigDecimal.valueOf(cents, 2))
@@ -250,11 +367,32 @@ fun categoryColor(hex: String): Color = runCatching { Color(android.graphics.Col
 
 private fun categoryIcon(key: String): ImageVector = when (key) {
     "restaurant" -> Icons.Default.Restaurant
+    "groceries" -> Icons.Default.LocalGroceryStore
+    "fast_food" -> Icons.Default.Fastfood
+    "coffee" -> Icons.Default.Coffee
+    "shopping" -> Icons.Default.ShoppingCart
     "transport" -> Icons.Default.DirectionsCar
+    "bus" -> Icons.Default.DirectionsBus
+    "fuel" -> Icons.Default.LocalGasStation
+    "travel" -> Icons.Default.Flight
+    "motorcycle" -> Icons.Default.TwoWheeler
     "home" -> Icons.Default.Home
+    "utilities" -> Icons.Default.ElectricalServices
+    "repair" -> Icons.Default.Build
     "health" -> Icons.Default.MedicalServices
+    "fitness" -> Icons.Default.FitnessCenter
+    "pets" -> Icons.Default.Pets
     "leisure" -> Icons.Default.SportsEsports
+    "movies" -> Icons.Default.Movie
+    "music" -> Icons.Default.MusicNote
     "education" -> Icons.Default.School
+    "books" -> Icons.Default.MenuBook
+    "phone" -> Icons.Default.PhoneAndroid
+    "internet" -> Icons.Default.Wifi
+    "work" -> Icons.Default.Work
+    "family" -> Icons.Default.ChildCare
+    "clothing" -> Icons.Default.Checkroom
+    "savings" -> Icons.Default.Savings
     else -> Icons.Default.Category
 }
 
@@ -793,11 +931,13 @@ fun CategoriesScreen(categories: List<CategoryEntity>, expenses: List<ExpenseEnt
 }
 
 @Composable
-fun SettingsScreen(viewModel: FinanceViewModel, credentials: SavedCredentials) {
-    var result by remember { mutableStateOf<String?>(null) }
-    var syncing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
+fun SettingsScreen(
+    viewModel: FinanceViewModel,
+    credentials: SavedCredentials,
+    syncing: Boolean,
+    result: String?,
+    onSync: () -> Unit
+) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
@@ -805,30 +945,13 @@ fun SettingsScreen(viewModel: FinanceViewModel, credentials: SavedCredentials) {
                     Text("Conta conectada", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(credentials.username, style = MaterialTheme.typography.bodyLarge, color = Navy)
                     Text(
-                        "As credenciais ficam salvas criptografadas neste aparelho. Para removê-las, use Limpar dados nas configurações do Android ou desinstale o app.",
+                        "A sincronização é executada automaticamente ao abrir ou retornar ao app. Você também pode iniciá-la manualmente. As credenciais ficam salvas criptografadas neste aparelho.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF667085)
                     )
                     Button(
                         enabled = !syncing,
-                        onClick = {
-                            scope.launch {
-                                syncing = true
-                                result = null
-                                try {
-                                    val settings = PostgresSettings(
-                                        username = credentials.username,
-                                        schema = credentials.username
-                                    )
-                                    val summary = viewModel.synchronize(settings, credentials.password)
-                                    result = "Sincronizado: ${summary.categories} categorias e ${summary.expenses} despesas enviadas; dados remotos carregados em lotes."
-                                } catch (error: Exception) {
-                                    result = "Falha na sincronização: ${error.localizedMessage ?: "erro PostgreSQL"}"
-                                } finally {
-                                    syncing = false
-                                }
-                            }
-                        },
+                        onClick = onSync,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -847,7 +970,7 @@ fun SettingsScreen(viewModel: FinanceViewModel, credentials: SavedCredentials) {
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text("Modo local / offline", fontWeight = FontWeight.Bold, color = Color(0xFF9A3412))
-                        Text("Despesas e categorias são salvas primeiro no Room. Os dados remotos são importados em lotes de até 250 registros.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A3412))
+                        Text("Despesas, categorias e faturas são salvas primeiro no Room. Os dados remotos são importados em lotes de até 250 registros.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A3412))
                     }
                 }
             }
@@ -856,20 +979,225 @@ fun SettingsScreen(viewModel: FinanceViewModel, credentials: SavedCredentials) {
 }
 
 @Composable
-fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, viewModel: FinanceViewModel, onClose: () -> Unit, onCreateCategory: () -> Unit) {
-    var amount by remember(expense) { mutableStateOf(if (expense == null) "" else BigDecimal.valueOf(expense.amountCents, 2).toPlainString().replace('.', ',')) }
-    var title by remember(expense) { mutableStateOf(expense?.title ?: "") }
+fun CreditCardsScreen(
+    cards: List<CreditCardEntity>,
+    payments: List<CreditCardPaymentEntity>,
+    viewModel: FinanceViewModel
+) {
+    var month by remember { mutableStateOf(YearMonth.now()) }
+    var showAll by remember { mutableStateOf(false) }
+    var cardDialog by remember { mutableStateOf(false) }
+    var editedCard by remember { mutableStateOf<CreditCardEntity?>(null) }
+    var paymentDialog by remember { mutableStateOf(false) }
+    var editedPayment by remember { mutableStateOf<CreditCardPaymentEntity?>(null) }
+    val visiblePayments = payments.filter { showAll || it.paidDate.startsWith(month.toString()) }
+        .sortedWith(compareByDescending<CreditCardPaymentEntity> { it.paidDate }.thenByDescending { it.updatedAt })
+    val total = visiblePayments.sumOf { it.amountCents }
+    val activeCards = cards.filterNot { it.isArchived }
+    val paymentCards = (activeCards + cards.filter { it.id == editedPayment?.cardId }).distinctBy { it.id }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = Navy) {
+                Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text("Faturas pagas", color = Color.White.copy(alpha = 0.78f))
+                    Text(brl(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("${visiblePayments.size} pagamentos ${if (showAll) "em todo o período" else "em ${month.month.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR")).replaceFirstChar { it.uppercase() }} ${month.year}"}", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Relatório de faturas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Por mês" else "Todo período") }
+            }
+        }
+        if (!showAll) item {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                IconButton(onClick = { month = month.minusMonths(1) }) { Icon(Icons.Default.ChevronLeft, "Mês anterior") }
+                Text("${month.month.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR")).replaceFirstChar { it.uppercase() }} ${month.year}", fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = { month = month.plusMonths(1) }) { Icon(Icons.Default.ChevronRight, "Próximo mês") }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editedCard = null; cardDialog = true }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Novo cartão")
+                }
+                Button(onClick = { editedPayment = null; paymentDialog = true }, enabled = activeCards.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.ReceiptLong, null); Spacer(Modifier.width(6.dp)); Text("Registrar fatura")
+                }
+            }
+        }
+        item { SectionTitle("Meus cartões") }
+        if (cards.isEmpty()) item {
+            EmptyState("Nenhum cartão cadastrado", "Cadastre o nome do cartão para começar a registrar faturas pagas.", Icons.Default.CreditCard)
+        } else items(cards, key = { "card-${it.id}" }) { card ->
+            val cardTotal = visiblePayments.filter { it.cardId == card.id }.sumOf { it.amountCents }
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CreditCard, null, tint = Primary, modifier = Modifier.size(36.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(card.name, fontWeight = FontWeight.SemiBold)
+                        Text("${visiblePayments.count { it.cardId == card.id }} faturas • ${brl(cardTotal)}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                        if (card.isArchived) Text("Arquivado", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB54708))
+                    }
+                    IconButton(onClick = { editedCard = card; cardDialog = true }) { Icon(Icons.Default.Edit, "Editar cartão") }
+                    TextButton(onClick = {
+                        if (card.isArchived) viewModel.restoreCreditCard(card.id) else viewModel.archiveCreditCard(card.id)
+                    }) { Text(if (card.isArchived) "Reativar" else "Arquivar") }
+                }
+            }
+        }
+        item { SectionTitle("Histórico de pagamentos") }
+        if (visiblePayments.isEmpty()) item {
+            EmptyState("Nenhuma fatura paga no período", "Registre o valor e a data de pagamento de uma fatura.", Icons.Default.ReceiptLong)
+        } else items(visiblePayments, key = { "payment-${it.id}" }) { payment ->
+            val card = cards.firstOrNull { it.id == payment.cardId }
+            Surface(shape = RoundedCornerShape(14.dp), color = Color.White, modifier = Modifier.clickable {
+                editedPayment = payment
+                paymentDialog = true
+            }) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ReceiptLong, null, tint = Primary)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(card?.name ?: "Cartão arquivado", fontWeight = FontWeight.SemiBold)
+                        Text(payment.paidDate, style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                    }
+                    Text(brl(payment.amountCents), fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    if (cardDialog) CreditCardDialog(editedCard, viewModel) { cardDialog = false }
+    if (paymentDialog) CreditCardPaymentDialog(paymentCards, editedPayment, viewModel) { paymentDialog = false }
+}
+
+@Composable
+private fun CreditCardDialog(card: CreditCardEntity?, viewModel: FinanceViewModel, onClose: () -> Unit) {
+    var name by remember(card) { mutableStateOf(card?.name.orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (card == null) "Novo cartão" else "Editar cartão") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Informe apenas o nome. Os dados da fatura serão registrados separadamente.")
+                OutlinedTextField(name, { name = it }, label = { Text("Nome do cartão") }, singleLine = true)
+                error?.let { Text(it, color = Color(0xFFB42318)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                scope.launch {
+                    val result = if (card == null) viewModel.addCreditCard(name)
+                    else viewModel.updateCreditCard(card.id, name)
+                    if (result == null) onClose() else error = result
+                }
+            }) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun CreditCardPaymentDialog(
+    cards: List<CreditCardEntity>,
+    payment: CreditCardPaymentEntity?,
+    viewModel: FinanceViewModel,
+    onClose: () -> Unit
+) {
+    var amount by remember(payment) { mutableStateOf(payment?.let { BigDecimal.valueOf(it.amountCents, 2).toPlainString().replace('.', ',') }.orEmpty()) }
+    var paidDate by remember(payment) { mutableStateOf(payment?.paidDate ?: LocalDate.now().toString()) }
+    var cardId by remember(payment, cards) { mutableStateOf(payment?.cardId ?: cards.firstOrNull()?.id.orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (payment == null) "Registrar fatura paga" else "Editar fatura paga") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.heightIn(max = 360.dp)) {
+                item {
+                    var expanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                        OutlinedTextField(
+                            value = cards.firstOrNull { it.id == cardId }?.name.orEmpty(),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Cartão") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                            modifier = Modifier.fillMaxWidth().menuAnchor()
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            cards.forEach { card ->
+                                DropdownMenuItem(text = { Text(card.name) }, onClick = { cardId = card.id; expanded = false })
+                            }
+                        }
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        amount, { amount = sanitizeMoneyInput(it) },
+                        label = { Text("Valor pago *") }, prefix = { Text("R$") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item { DatePickerField(paidDate, "Data do pagamento *") { paidDate = it } }
+                error?.let { message -> item { Text(message, color = Color(0xFFB42318)) } }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val cents = amountToCents(amount)
+                if (cents == null || cents <= 0) error = "Informe um valor válido e positivo."
+                else scope.launch {
+                    val result = if (payment == null) viewModel.addCardPayment(cardId, cents, paidDate)
+                    else viewModel.updateCardPayment(payment.id, cents, paidDate)
+                    if (result == null) onClose() else error = result
+                }
+            }, enabled = cards.isNotEmpty()) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, viewModel: FinanceViewModel, onClose: () -> Unit, onCreateCategory: () -> Unit, voiceDraft: ParsedVoiceExpense? = null) {
+    var amount by remember(expense, voiceDraft) { mutableStateOf(expense?.let { BigDecimal.valueOf(it.amountCents, 2).toPlainString().replace('.', ',') } ?: voiceDraft?.amountCents?.let { BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') }.orEmpty()) }
+    var title by remember(expense, voiceDraft) { mutableStateOf(expense?.title ?: voiceDraft?.title.orEmpty()) }
     var description by remember(expense) { mutableStateOf(expense?.description ?: "") }
-    var date by remember(expense) { mutableStateOf(expense?.expenseDate ?: LocalDate.now().toString()) }
-    var categoryId by remember(expense, categories) { mutableStateOf(expense?.categoryId ?: categories.firstOrNull { !it.isArchived }?.id ?: "") }
+    var date by remember(expense, voiceDraft) { mutableStateOf(expense?.expenseDate ?: voiceDraft?.date ?: LocalDate.now().toString()) }
+    var categoryId by remember(expense, categories, voiceDraft) {
+        mutableStateOf(
+            expense?.categoryId ?: if (voiceDraft != null) voiceDraft.categoryId.orEmpty()
+            else categories.firstOrNull { !it.isArchived }?.id.orEmpty()
+        )
+    }
     var validation by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
-    AlertDialog(onDismissRequest = onClose, title = { Text(if (expense == null) "Novo gasto" else "Editar gasto") }, text = {
+    AlertDialog(onDismissRequest = onClose, title = { Text(if (expense != null) "Editar gasto" else if (voiceDraft != null) "Revise o gasto por voz" else "Novo gasto") }, text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 430.dp)) {
             item { OutlinedTextField(amount, { amount = sanitizeMoneyInput(it) }, label = { Text("Valor *") }, prefix = { Text("R$") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth()) }
             item { OutlinedTextField(title, { title = it }, label = { Text("Título *") }, modifier = Modifier.fillMaxWidth()) }
             item { Text("Categoria *", style = MaterialTheme.typography.labelMedium) }
             if (categories.none { !it.isArchived }) item { OutlinedButton(onClick = onCreateCategory, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Criar primeira categoria") } }
-            else item { LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items(categories.filter { !it.isArchived || it.id == expense?.categoryId }) { category -> FilterChip(categoryId == category.id, { categoryId = category.id }, label = { Text(category.name + if (category.isArchived) " (arquivada)" else "") }) } } }
+            else item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (voiceDraft != null && voiceDraft.categoryId == null) {
+                        Text("Não identifiquei a categoria. Escolha uma para continuar.", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB54708))
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(categories.filter { !it.isArchived || it.id == expense?.categoryId }) {
+                            category -> FilterChip(categoryId == category.id, { categoryId = category.id }, label = { Text(category.name + if (category.isArchived) " (arquivada)" else "") })
+                        }
+                    }
+                }
+            }
             item { DatePickerField(date, "Data *") { date = it } }
             item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
             if (validation.isNotBlank()) item { Text(validation, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
@@ -888,13 +1216,28 @@ fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, vie
 }
 
 @Composable
-fun CategoryDialog(category: CategoryEntity?, viewModel: FinanceViewModel, onClose: () -> Unit) {
+fun CategoryDialog(category: CategoryEntity?, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onClose: () -> Unit) {
     var name by remember(category) { mutableStateOf(category?.name ?: "") }
-    var color by remember(category) { mutableStateOf(category?.colorHex ?: "#FF7A45") }
+    val colors = listOf(
+        "#00796B", "#D84315", "#5E35B1", "#1565C0", "#AD1457", "#558B2F",
+        "#EF6C00", "#00838F", "#6D4C41", "#3949AB", "#C62828", "#2E7D32",
+        "#7B1FA2", "#0277BD", "#9E6D00", "#455A64", "#00ACC1", "#F4511E",
+        "#8E24AA", "#43A047", "#FB8C00", "#1E88E5", "#D81B60", "#546E7A"
+    )
+    var color by remember(category, categories) {
+        mutableStateOf(
+            category?.colorHex ?: colors.firstOrNull { candidate -> categories.none { it.colorHex.equals(candidate, true) } }
+                ?: colors.first()
+        )
+    }
     var iconKey by remember(category) { mutableStateOf(category?.iconKey ?: "category") }
     var validation by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
-    val colors = listOf("#FF7A45", "#4F8DF7", "#12A594", "#F06A8A", "#8B5CF6", "#64748B")
-    val icons = listOf("category", "restaurant", "transport", "home", "health", "leisure", "education")
+    val icons = listOf(
+        "category", "restaurant", "groceries", "fast_food", "coffee", "shopping",
+        "transport", "bus", "fuel", "travel", "motorcycle", "home", "utilities",
+        "repair", "health", "fitness", "pets", "leisure", "movies", "music",
+        "education", "books", "phone", "internet", "work", "family", "clothing", "savings"
+    )
     AlertDialog(onDismissRequest = onClose, title = { Text(if (category == null) "Nova categoria" else "Editar categoria") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(name, { name = it }, label = { Text("Nome da categoria") }, modifier = Modifier.fillMaxWidth())
