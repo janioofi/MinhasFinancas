@@ -37,6 +37,11 @@ CREATE TABLE expenses (
     description VARCHAR(1000) NOT NULL DEFAULT '',
     amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
     expense_date DATE NOT NULL,
+    payment_method VARCHAR(30) NOT NULL DEFAULT 'UNKNOWN'
+        CHECK (payment_method IN ('UNKNOWN', 'PIX', 'DEBIT', 'CREDIT', 'CREDIT_INSTALLMENTS', 'CASH', 'BOLETO')),
+    installment_count INTEGER NOT NULL DEFAULT 1
+        CHECK ((payment_method = 'CREDIT_INSTALLMENTS' AND installment_count BETWEEN 2 AND 36)
+            OR (payment_method <> 'CREDIT_INSTALLMENTS' AND installment_count = 1)),
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -85,6 +90,11 @@ CREATE TABLE expenses (
     description VARCHAR(1000) NOT NULL DEFAULT '',
     amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
     expense_date DATE NOT NULL,
+    payment_method VARCHAR(30) NOT NULL DEFAULT 'UNKNOWN'
+        CHECK (payment_method IN ('UNKNOWN', 'PIX', 'DEBIT', 'CREDIT', 'CREDIT_INSTALLMENTS', 'CASH', 'BOLETO')),
+    installment_count INTEGER NOT NULL DEFAULT 1
+        CHECK ((payment_method = 'CREDIT_INSTALLMENTS' AND installment_count BETWEEN 2 AND 36)
+            OR (payment_method <> 'CREDIT_INSTALLMENTS' AND installment_count = 1)),
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),

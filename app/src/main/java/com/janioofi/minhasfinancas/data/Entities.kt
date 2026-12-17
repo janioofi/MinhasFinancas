@@ -3,6 +3,29 @@ package com.janioofi.minhasfinancas.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
+
+object ExpensePaymentMethod {
+    const val UNKNOWN = "UNKNOWN"
+    const val PIX = "PIX"
+    const val DEBIT = "DEBIT"
+    const val CREDIT = "CREDIT"
+    const val CREDIT_INSTALLMENTS = "CREDIT_INSTALLMENTS"
+    const val CASH = "CASH"
+    const val BOLETO = "BOLETO"
+
+    val options = listOf(PIX, DEBIT, CREDIT, CREDIT_INSTALLMENTS, CASH, BOLETO)
+
+    fun label(value: String): String = when (value) {
+        PIX -> "Pix"
+        DEBIT -> "Débito"
+        CREDIT -> "Crédito"
+        CREDIT_INSTALLMENTS -> "Crédito parcelado"
+        CASH -> "Dinheiro"
+        BOLETO -> "Boleto"
+        else -> "Não informado"
+    }
+}
 
 @Entity(tableName = "categories")
 data class CategoryEntity(
@@ -27,7 +50,9 @@ data class ExpenseEntity(
     val version: Int = 1,
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null,
-    val syncState: String = "PENDING"
+    val syncState: String = "PENDING",
+    @ColumnInfo(defaultValue = "'UNKNOWN'") val paymentMethod: String = ExpensePaymentMethod.UNKNOWN,
+    @ColumnInfo(defaultValue = "1") val installmentCount: Int = 1
 )
 
 @Entity(tableName = "credit_cards")

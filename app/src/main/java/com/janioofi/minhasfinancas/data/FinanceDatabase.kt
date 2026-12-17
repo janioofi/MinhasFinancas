@@ -7,7 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class], version = 3, exportSchema = false)
+@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class], version = 4, exportSchema = false)
 abstract class FinanceDatabase : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -16,6 +16,7 @@ abstract class FinanceDatabase : RoomDatabase() {
             instance ?: Room.databaseBuilder(context.applicationContext, FinanceDatabase::class.java, "meu_financeiro.db")
                 .addMigrations(MIGRATION_1_2)
                 .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_3_4)
                 .build().also { instance = it }
         }
 
@@ -49,6 +50,13 @@ abstract class FinanceDatabase : RoomDatabase() {
                     )"""
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_credit_card_payments_cardId ON credit_card_payments(cardId)")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN paymentMethod TEXT NOT NULL DEFAULT 'UNKNOWN'")
+                db.execSQL("ALTER TABLE expenses ADD COLUMN installmentCount INTEGER NOT NULL DEFAULT 1")
             }
         }
     }

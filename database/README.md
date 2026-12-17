@@ -10,6 +10,9 @@ reviewed before running against a database containing existing objects.
 The script creates the `categories` and `expenses` tables the app expects
 inside each user's schema. Do not run this against a database that already has
 objects or roles with these names without reviewing the statements.
+New expense tables include payment-method and installment fields. For schemas
+created before that change, run `database/migrations/003_expense_payment_methods.sql`
+once in each account schema before synchronizing the updated app.
 
 For the existing Railway database named `railway`, use
 `bootstrap_railway_roles_and_schemas.sql` instead. It creates only the two

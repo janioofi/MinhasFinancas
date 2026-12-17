@@ -43,11 +43,26 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
         viewModelScope.launch { repository.restoreCategory(id) }
     }
 
-    suspend fun addExpense(categoryId: String, title: String, description: String, amountCents: Long, date: String) =
-        repository.addExpense(categoryId, title, description, amountCents, date)
+    suspend fun addExpense(
+        categoryId: String,
+        title: String,
+        description: String,
+        amountCents: Long,
+        date: String,
+        paymentMethod: String = ExpensePaymentMethod.UNKNOWN,
+        installmentCount: Int = 1
+    ) = repository.addExpense(categoryId, title, description, amountCents, date, paymentMethod, installmentCount)
 
-    suspend fun updateExpense(id: String, categoryId: String, title: String, description: String, amountCents: Long, date: String) =
-        repository.updateExpense(id, categoryId, title, description, amountCents, date)
+    suspend fun updateExpense(
+        id: String,
+        categoryId: String,
+        title: String,
+        description: String,
+        amountCents: Long,
+        date: String,
+        paymentMethod: String,
+        installmentCount: Int
+    ) = repository.updateExpense(id, categoryId, title, description, amountCents, date, paymentMethod, installmentCount)
 
     fun deleteExpense(id: String) {
         viewModelScope.launch { repository.deleteExpense(id) }
