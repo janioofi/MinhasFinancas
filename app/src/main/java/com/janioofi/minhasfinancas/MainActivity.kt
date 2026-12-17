@@ -548,7 +548,13 @@ fun ExpenseRow(expense: ExpenseEntity, categories: List<CategoryEntity>, viewMod
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).clip(CircleShape).background(categoryColor(category?.colorHex ?: "#94A3B8")), contentAlignment = Alignment.Center) { Icon(categoryIcon(category?.iconKey.orEmpty()), null, tint = Color.White) }
-            Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)) { Text(expense.title, fontWeight = FontWeight.SemiBold); Text("${expense.expenseDate} • ${category?.name ?: "Sem categoria"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085)) }
+            Spacer(Modifier.width(12.dp));             Column(Modifier.weight(1f)) {
+                Text(expense.title, fontWeight = FontWeight.SemiBold)
+                Text("${expense.expenseDate} • ${category?.name ?: "Sem categoria"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                val paymentDescription = ExpensePaymentMethod.label(expense.paymentMethod) +
+                    if (expense.paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) " • ${expense.installmentCount}x" else ""
+                Text(paymentDescription, style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+            }
             Text(brl(expense.amountCents), fontWeight = FontWeight.Bold); IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, null, tint = Color(0xFF98A2B3)) }
         }
     }
@@ -1168,11 +1174,14 @@ private fun CreditCardPaymentDialog(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, viewModel: FinanceViewModel, onClose: () -> Unit, onCreateCategory: () -> Unit, voiceDraft: ParsedVoiceExpense? = null) {
     var amount by remember(expense, voiceDraft) { mutableStateOf(expense?.let { BigDecimal.valueOf(it.amountCents, 2).toPlainString().replace('.', ',') } ?: voiceDraft?.amountCents?.let { BigDecimal.valueOf(it, 2).toPlainString().replace('.', ',') }.orEmpty()) }
     var title by remember(expense, voiceDraft) { mutableStateOf(expense?.title ?: voiceDraft?.title.orEmpty()) }
     var description by remember(expense) { mutableStateOf(expense?.description ?: "") }
     var date by remember(expense, voiceDraft) { mutableStateOf(expense?.expenseDate ?: voiceDraft?.date ?: LocalDate.now().toString()) }
+    var paymentMethod by remember(expense) { mutableStateOf(expense?.paymentMethod.orEmpty()) }
+    var installmentCount by remember(expense) { mutableStateOf(expense?.installmentCount?.toString() ?: "2") }
     var categoryId by remember(expense, categories, voiceDraft) {
         mutableStateOf(
             expense?.categoryId ?: if (voiceDraft != null) voiceDraft.categoryId.orEmpty()
@@ -1199,6 +1208,51 @@ fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, vie
                 }
             }
             item { DatePickerField(date, "Data *") { date = it } }
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                val paymentOptions = ExpensePaymentMethod.options +
+                    if (expense?.paymentMethod == ExpensePaymentMethod.UNKNOWN) listOf(ExpensePaymentMethod.UNKNOWN) else emptyList()
+                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                    OutlinedTextField(
+                        value = if (paymentMethod.isBlank()) "" else ExpensePaymentMethod.label(paymentMethod),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Forma de pagamento *") },
+                        placeholder = { Text("Selecione") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                    )
+                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        paymentOptions.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(ExpensePaymentMethod.label(option)) },
+                                onClick = {
+                                    paymentMethod = option
+                                    if (option == ExpensePaymentMethod.CREDIT_INSTALLMENTS && installmentCount.toIntOrNull() !in 2..36) {
+                                        installmentCount = "2"
+                                    } else if (option != ExpensePaymentMethod.CREDIT_INSTALLMENTS) {
+                                        installmentCount = "1"
+                                    }
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) {
+                item {
+                    OutlinedTextField(
+                        value = installmentCount,
+                        onValueChange = { installmentCount = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Quantidade de parcelas *") },
+                        supportingText = { Text("De 2 a 36 parcelas") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            }
             item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
             if (validation.isNotBlank()) item { Text(validation, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
         }
@@ -1207,9 +1261,12 @@ fun ExpenseDialog(categories: List<CategoryEntity>, expense: ExpenseEntity?, vie
         if (cents == null || cents <= 0) validation = "Informe um valor válido, positivo e com até duas casas decimais."
         else if (title.isBlank()) validation = "Informe o título da despesa."
         else if (categoryId.isBlank()) validation = "Selecione uma categoria."
+        else if (paymentMethod.isBlank()) validation = "Selecione uma forma de pagamento."
+        else if (paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS && installmentCount.toIntOrNull() !in 2..36) validation = "Informe entre 2 e 36 parcelas."
         else scope.launch {
-            val error = if (expense == null) viewModel.addExpense(categoryId, title, description, cents, date)
-                else viewModel.updateExpense(expense.id, categoryId, title, description, cents, date)
+            val installments = if (paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) installmentCount.toInt() else 1
+            val error = if (expense == null) viewModel.addExpense(categoryId, title, description, cents, date, paymentMethod, installments)
+                else viewModel.updateExpense(expense.id, categoryId, title, description, cents, date, paymentMethod, installments)
             if (error == null) onClose() else validation = error
         }
     }) { Text(if (expense == null) "Salvar gasto" else "Salvar alterações") } }, dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } })

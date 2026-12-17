@@ -28,16 +28,44 @@ class FinanceRepository(private val dao: FinanceDao) {
     }
     suspend fun archiveCategory(id: String) = dao.setCategoryArchived(id, true)
     suspend fun restoreCategory(id: String) = dao.setCategoryArchived(id, false)
-    suspend fun addExpense(categoryId: String, title: String, description: String, amountCents: Long, date: String): String? {
-        val validation = validateExpense(title, description, amountCents, date)
+    suspend fun addExpense(
+        categoryId: String,
+        title: String,
+        description: String,
+        amountCents: Long,
+        date: String,
+        paymentMethod: String = ExpensePaymentMethod.UNKNOWN,
+        installmentCount: Int = 1
+    ): String? {
+        val validation = validateExpense(title, description, amountCents, date, paymentMethod, installmentCount)
         if (validation != null) return validation
-        dao.upsertExpense(ExpenseEntity(UUID.randomUUID().toString(), categoryId, title.trim(), description.trim(), amountCents, date))
+        dao.upsertExpense(
+            ExpenseEntity(
+                id = UUID.randomUUID().toString(),
+                categoryId = categoryId,
+                title = title.trim(),
+                description = description.trim(),
+                amountCents = amountCents,
+                expenseDate = date,
+                paymentMethod = paymentMethod,
+                installmentCount = installmentCount
+            )
+        )
         return null
     }
-    suspend fun updateExpense(id: String, categoryId: String, title: String, description: String, amountCents: Long, date: String): String? {
-        val validation = validateExpense(title, description, amountCents, date)
+    suspend fun updateExpense(
+        id: String,
+        categoryId: String,
+        title: String,
+        description: String,
+        amountCents: Long,
+        date: String,
+        paymentMethod: String = ExpensePaymentMethod.UNKNOWN,
+        installmentCount: Int = 1
+    ): String? {
+        val validation = validateExpense(title, description, amountCents, date, paymentMethod, installmentCount)
         if (validation != null) return validation
-        dao.updateExpense(id, categoryId, title.trim(), description.trim(), amountCents, date)
+        dao.updateExpense(id, categoryId, title.trim(), description.trim(), amountCents, date, paymentMethod, installmentCount)
         return null
     }
     suspend fun deleteExpense(id: String) = dao.softDeleteExpense(id)
@@ -78,11 +106,26 @@ class FinanceRepository(private val dao: FinanceDao) {
         return null
     }
 
-    private fun validateExpense(title: String, description: String, amountCents: Long, date: String): String? {
+    private fun validateExpense(
+        title: String,
+        description: String,
+        amountCents: Long,
+        date: String,
+        paymentMethod: String,
+        installmentCount: Int
+    ): String? {
         if (amountCents <= 0) return "O valor deve ser maior que zero."
         if (title.isBlank() || title.trim().length > 120) return "O título é obrigatório e deve ter até 120 caracteres."
         if (description.length > 1000) return "A descrição deve ter até 1.000 caracteres."
         if (runCatching { LocalDate.parse(date) }.isFailure) return "Informe uma data válida no formato AAAA-MM-DD."
+        if (paymentMethod != ExpensePaymentMethod.UNKNOWN && paymentMethod !in ExpensePaymentMethod.options) {
+            return "Selecione uma forma de pagamento válida."
+        }
+        if (paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) {
+            if (installmentCount !in 2..36) return "Informe entre 2 e 36 parcelas."
+        } else if (installmentCount != 1) {
+            return "A quantidade de parcelas só se aplica ao crédito parcelado."
+        }
         return null
     }
 }

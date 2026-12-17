@@ -218,14 +218,16 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
 
     private fun upsertExpense(connection: Connection, expense: ExpenseEntity): Int {
         val sql = """
-            INSERT INTO expenses (id, category_id, title, description, amount, expense_date, version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+            INSERT INTO expenses (id, category_id, title, description, amount, expense_date, payment_method, installment_count, version, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
             ON CONFLICT (id) DO UPDATE SET
                 category_id = EXCLUDED.category_id,
                 title = EXCLUDED.title,
                 description = EXCLUDED.description,
                 amount = EXCLUDED.amount,
                 expense_date = EXCLUDED.expense_date,
+                payment_method = EXCLUDED.payment_method,
+                installment_count = EXCLUDED.installment_count,
                 version = CASE
                     WHEN expenses.version < EXCLUDED.version THEN expenses.version + 1
                     ELSE expenses.version
@@ -239,6 +241,8 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
                 AND expenses.description IS NOT DISTINCT FROM EXCLUDED.description
                 AND expenses.amount IS NOT DISTINCT FROM EXCLUDED.amount
                 AND expenses.expense_date IS NOT DISTINCT FROM EXCLUDED.expense_date
+                AND expenses.payment_method IS NOT DISTINCT FROM EXCLUDED.payment_method
+                AND expenses.installment_count IS NOT DISTINCT FROM EXCLUDED.installment_count
                 AND expenses.deleted_at IS NOT DISTINCT FROM EXCLUDED.deleted_at
             )
             RETURNING version
@@ -250,9 +254,11 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
             statement.setString(4, expense.description)
             statement.setBigDecimal(5, BigDecimal.valueOf(expense.amountCents, 2))
             statement.setObject(6, LocalDate.parse(expense.expenseDate))
-            statement.setInt(7, expense.version)
-            if (expense.deletedAt == null) statement.setNull(8, Types.TIMESTAMP)
-            else statement.setObject(8, java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(expense.deletedAt), java.time.ZoneOffset.UTC))
+            statement.setString(7, expense.paymentMethod)
+            statement.setInt(8, expense.installmentCount)
+            statement.setInt(9, expense.version)
+            if (expense.deletedAt == null) statement.setNull(10, Types.TIMESTAMP)
+            else statement.setObject(10, java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(expense.deletedAt), java.time.ZoneOffset.UTC))
             statement.executeQuery().use { result ->
                 check(result.next()) { "Conflito de versão no gasto '${expense.title}'. Sincronização interrompida sem sobrescrever dados." }
                 result.getInt(1)
@@ -407,7 +413,7 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
     private fun loadExpenses(connection: Connection, afterId: String?): List<ExpenseEntity> {
         val expenses = mutableListOf<ExpenseEntity>()
         connection.prepareStatement(
-            """SELECT id, category_id, title, description, amount, expense_date, version,
+            """SELECT id, category_id, title, description, amount, expense_date, payment_method, installment_count, version,
                 (extract(epoch from updated_at) * 1000)::bigint,
                 (extract(epoch from deleted_at) * 1000)::bigint
                 FROM expenses
@@ -427,9 +433,11 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
                         description = result.getString(4).orEmpty(),
                         amountCents = result.getBigDecimal(5).movePointRight(2).longValueExact(),
                         expenseDate = LocalDate.parse(result.getString(6)).toString(),
-                        version = result.getInt(7),
-                        updatedAt = result.getLong(8),
-                        deletedAt = if (result.getObject(9) == null) null else result.getLong(9),
+                        paymentMethod = result.getString(7),
+                        installmentCount = result.getInt(8),
+                        version = result.getInt(9),
+                        updatedAt = result.getLong(10),
+                        deletedAt = if (result.getObject(11) == null) null else result.getLong(11),
                         syncState = "SYNCED"
                     )
                 }
