@@ -75,3 +75,42 @@ data class CreditCardPaymentEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val syncState: String = "PENDING"
 )
+
+@Entity(tableName = "monthly_budgets", indices = [Index(value = ["month", "categoryId"], unique = true)])
+data class MonthlyBudgetEntity(
+    @PrimaryKey val id: String,
+    val month: String,
+    val categoryId: String?,
+    val limitCents: Long,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "recurring_expenses")
+data class RecurringExpenseEntity(
+    @PrimaryKey val id: String,
+    val categoryId: String,
+    val title: String,
+    val description: String,
+    val amountCents: Long,
+    val paymentMethod: String,
+    val installmentCount: Int,
+    val frequency: String,
+    val startDate: String,
+    val endDate: String?,
+    val nextDate: String,
+    val isActive: Boolean = true,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "recurring_occurrences",
+    indices = [Index(value = ["recurrenceId", "occurrenceDate"], unique = true)]
+)
+data class RecurringOccurrenceEntity(
+    @PrimaryKey val id: String,
+    val recurrenceId: String,
+    val occurrenceDate: String,
+    val status: String = "PENDING",
+    val expenseId: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)

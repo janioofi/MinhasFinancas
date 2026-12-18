@@ -10,6 +10,9 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
     val categories = repository.allCategories
     val creditCards = repository.creditCards
     val cardPayments = repository.cardPayments
+    val monthlyBudgets = repository.monthlyBudgets
+    val recurringExpenses = repository.recurringExpenses
+    val pendingRecurringOccurrences = repository.pendingRecurringOccurrences
 
     suspend fun testDatabaseConnection(settings: PostgresSettings, password: String): String {
         val secret = password.toCharArray()
@@ -66,6 +69,38 @@ class FinanceViewModel(private val repository: FinanceRepository) : ViewModel() 
 
     fun deleteExpense(id: String) {
         viewModelScope.launch { repository.deleteExpense(id) }
+    }
+
+    suspend fun saveMonthlyBudget(month: String, categoryId: String?, limitCents: Long) =
+        repository.saveMonthlyBudget(month, categoryId, limitCents)
+
+    fun deleteMonthlyBudget(id: String) {
+        viewModelScope.launch { repository.deleteMonthlyBudget(id) }
+    }
+
+    suspend fun saveRecurringExpense(
+        id: String?,
+        categoryId: String,
+        title: String,
+        description: String,
+        amountCents: Long,
+        paymentMethod: String,
+        installmentCount: Int,
+        frequency: String,
+        startDate: String,
+        endDate: String?
+    ) = repository.saveRecurringExpense(id, categoryId, title, description, amountCents, paymentMethod, installmentCount, frequency, startDate, endDate)
+
+    suspend fun generateDueRecurringOccurrences(today: java.time.LocalDate = java.time.LocalDate.now()) =
+        repository.generateDueRecurringOccurrences(today)
+
+    suspend fun confirmRecurringOccurrence(id: String) = repository.confirmRecurringOccurrence(id)
+    suspend fun skipRecurringOccurrence(id: String) = repository.skipRecurringOccurrence(id)
+    fun setRecurringExpenseActive(id: String, active: Boolean) {
+        viewModelScope.launch { repository.setRecurringExpenseActive(id, active) }
+    }
+    fun deleteRecurringExpense(id: String) {
+        viewModelScope.launch { repository.deleteRecurringExpense(id) }
     }
 
     suspend fun addCreditCard(name: String) = repository.addCreditCard(name)

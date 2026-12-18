@@ -35,6 +35,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import com.janioofi.minhasfinancas.BuildConfig
 import com.janioofi.minhasfinancas.data.*
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -65,6 +68,10 @@ class MainActivity : ComponentActivity() {
 private val Navy = Color(0xFF183A64)
 private val Primary = Color(0xFF1769E0)
 private val Background = Color(0xFFF4F7FB)
+private val chartColors = listOf(
+    Color(0xFF1769E0), Color(0xFF12A594), Color(0xFFF59E0B), Color(0xFFEC4899),
+    Color(0xFF8B5CF6), Color(0xFFEF4444), Color(0xFF64748B), Color(0xFF84CC16)
+)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -72,6 +79,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 }
 
 private data class Destination(val label: String, val icon: ImageVector)
+private data class ChartDatum(val label: String, val value: Long, val color: Color)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -295,17 +303,17 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
     }
     val destinations = listOf(
         Destination("Início", Icons.Default.Home),
-        Destination("Relatórios", Icons.Default.BarChart),
         Destination("Categorias", Icons.Default.Category),
-        Destination("Ajustes", Icons.Default.Settings),
-        Destination("Cartões", Icons.Default.CreditCard)
+        Destination("Cartões", Icons.Default.CreditCard),
+        Destination("Relatórios", Icons.Default.BarChart),
+        Destination("Ajustes", Icons.Default.Settings)
     )
 
     Scaffold(
         containerColor = Background,
         topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Color.White), title = { Text(if (showingHistory) "Todos os gastos" else destinations[selected].label, fontWeight = FontWeight.Bold) }, navigationIcon = { if (showingHistory) IconButton(onClick = { showingHistory = false }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) } }) },
         floatingActionButton = {
-            if (!showingHistory && (selected == 0 || selected == 2)) {
+            if (!showingHistory && (selected == 0 || selected == 1)) {
                 Box {
                     FloatingActionButton(onClick = {
                         if (selected == 0) showAddMenu = true
@@ -342,10 +350,10 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
                 HistoryScreen(expenses, categories, viewModel) { expenseEdit = it; showExpense = true }
             } else when (selected) {
                 0 -> Dashboard(expenses, categories, viewModel, { expenseEdit = null; showExpense = true }, { expenseEdit = it; showExpense = true }, { showingHistory = true })
-                1 -> ReportsScreen(expenses, categories)
-                2 -> CategoriesScreen(categories, expenses, viewModel, { categoryEdit = null; showCategory = true }, { categoryEdit = it; showCategory = true })
-                3 -> SettingsScreen(viewModel, credentials, syncing, syncMessage, startSync)
-                4 -> CreditCardsScreen(creditCards, cardPayments, viewModel)
+                1 -> CategoriesScreen(categories, expenses, viewModel, { categoryEdit = null; showCategory = true }, { categoryEdit = it; showCategory = true })
+                2 -> CreditCardsScreen(creditCards, cardPayments, viewModel)
+                3 -> ReportsScreen(expenses, categories)
+                4 -> SettingsScreen(viewModel, credentials, syncing, syncMessage, startSync)
             }
         }
     }
@@ -469,6 +477,8 @@ private fun DatePickerField(value: String, label: String, onDateSelected: (Strin
 
 @Composable
 fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onAdd: () -> Unit, onEdit: (ExpenseEntity) -> Unit, onAllExpenses: () -> Unit) {
+    var dashboardChart by remember { mutableStateOf("Categoria") }
+    var dashboardChartType by remember { mutableStateOf("Rosca") }
     val month = YearMonth.now()
     val monthExpenses = expenses.filter { it.expenseDate.take(7) == month.toString() }
     val total = monthExpenses.sumOf { it.amountCents }
@@ -487,31 +497,515 @@ fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, v
                     Spacer(Modifier.height(16.dp)); Text("Total de gastos", color = Color(0xFF667085))
                     Text(brl(total), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Navy)
                     variation?.let { Text(if (it >= 0) "▲ ${String.format(Locale.US, "%.1f", it)}% em relação ao mês anterior" else "▼ ${String.format(Locale.US, "%.1f", -it)}% em relação ao mês anterior", style = MaterialTheme.typography.bodySmall, color = if (it > 0) Color(0xFFC2410C) else Color(0xFF15803D)) }
-                    Spacer(Modifier.height(8.dp))
-                    val pendingCount = expenses.count { it.syncState != "SYNCED" }
+                }
+            }
+        }
+        item { SectionTitle("Gráficos de gastos") }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Agrupar por", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Categoria", "Forma de pagamento", "Dia do mês").forEach { option ->
+                        item { FilterChip(selected = dashboardChart == option, onClick = { dashboardChart = option }, label = { Text(option) }) }
+                    }
+                }
+                Text("Tipo de gráfico", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Rosca", "Pizza", "Barras", "Linha", "Área", "Pareto").forEach { option ->
+                        item { FilterChip(selected = dashboardChartType == option, onClick = { dashboardChartType = option }, label = { Text(option) }) }
+                    }
+                }
+            }
+        }
+        item {
+            if (monthExpenses.isEmpty()) {
+                EmptyState("Ainda não há gastos", "Adicione seu primeiro lançamento usando o botão +.", Icons.Default.ReceiptLong)
+            } else {
+                val data = when (dashboardChart) {
+                    "Forma de pagamento" -> monthExpenses.groupBy { it.paymentMethod }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+                        .entries.sortedByDescending { it.value }.mapIndexed { index, entry -> ChartDatum(ExpensePaymentMethod.label(entry.key), entry.value, chartColors[index % chartColors.size]) }
+                    "Dia do mês" -> monthExpenses.groupBy { it.expenseDate.takeLast(2) }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+                        .entries.sortedBy { it.key }.mapIndexed { index, entry -> ChartDatum(entry.key, entry.value, chartColors[index % chartColors.size]) }
+                    else -> monthExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+                        .entries.sortedByDescending { it.value }.mapIndexed { index, entry ->
+                            val category = categories.firstOrNull { it.id == entry.key }
+                            ChartDatum(category?.name ?: "Sem categoria", entry.value, category?.let { categoryColor(it.colorHex) } ?: chartColors[index % chartColors.size])
+                        }
+                }
+                ExpenseChart(chartType = dashboardChartType, data = data)
+            }
+        }
+        item { BudgetSection(expenses, categories, viewModel) }
+        item { RecurringExpensesSection(categories, viewModel) }
+        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Últimos gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); TextButton(onClick = onAllExpenses) { Text("Ver todos →") } } }
+        val recent = monthExpenses.take(8)
+        if (recent.isEmpty()) item { EmptyState("Nenhum lançamento", "Os gastos deste mês aparecerão aqui.", Icons.Default.AddCard) }
+        else items(recent) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
+    }
+}
+
+@Composable
+private fun ExpenseChart(chartType: String, data: List<ChartDatum>) {
+    if (data.isEmpty()) {
+        EmptyState("Sem dados", "Não há valores para exibir neste gráfico.", Icons.Default.BarChart)
+        return
+    }
+    val entries = data.sortedByDescending { it.value }.take(10)
+    val total = entries.sumOf { it.value }.coerceAtLeast(1L)
+
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (chartType) {
+                "Pizza", "Rosca" -> {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(150.dp).padding(8.dp)) {
+                            var start = -90f
+                            entries.forEach { entry ->
+                                val sweep = entry.value.toFloat() / total * 360f
+                                drawArc(entry.color, start, sweep, true,
+                                    style = if (chartType == "Rosca") Stroke(38.dp.toPx(), cap = StrokeCap.Butt) else Stroke(0f)
+                                )
+                                start += sweep
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            entries.forEach { entry ->
+                                val percent = entry.value.toFloat() / total * 100f
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(entry.color))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(entry.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    Text("${String.format(Locale.US, "%.1f", percent)}%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                "Barras", "Pareto" -> {
+                    val maxValue = entries.maxOf { it.value }.coerceAtLeast(1L)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        var cumulative = 0f
+                        entries.forEach { entry ->
+                            val fraction = entry.value.toFloat() / maxValue
+                            val percent = entry.value.toFloat() / total * 100f
+                            cumulative += percent
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    Text(entry.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    Text("${brl(entry.value)} • ${String.format(Locale.US, "%.1f", percent)}%", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Color(0xFFE8EEF7))) {
+                                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(CircleShape).background(entry.color))
+                                }
+                                if (chartType == "Pareto") Text("Acumulado: ${String.format(Locale.US, "%.1f", cumulative)}%", style = MaterialTheme.typography.labelSmall, color = Color(0xFF667085))
+                            }
+                        }
+                    }
+                }
+                "Linha", "Área" -> {
+                    val points = entries
+                    val maxValue = (points.maxOfOrNull { it.value } ?: 1L).coerceAtLeast(1L)
+                    Canvas(Modifier.fillMaxWidth().height(190.dp).padding(horizontal = 8.dp, vertical = 12.dp)) {
+                        if (points.isEmpty()) return@Canvas
+                        val left = 0f
+                        val top = 8f
+                        val bottom = size.height - 22f
+                        val width = size.width
+                        val stepX = if (points.size > 1) width / (points.size - 1) else width
+                        val offsets = points.mapIndexed { index, datum ->
+                            Offset(left + index * stepX, bottom - datum.value.toFloat() / maxValue * (bottom - top))
+                        }
+                        for (index in 1 until points.size) {
+                            drawLine(Color(0xFFE2E8F0), offsets[index - 1].copy(y = bottom), offsets[index].copy(y = bottom), strokeWidth = 1.dp.toPx())
+                        }
+                        if (chartType == "Área") {
+                            val path = Path().apply {
+                                moveTo(offsets.first().x, bottom)
+                                offsets.forEach { lineTo(it.x, it.y) }
+                                lineTo(offsets.last().x, bottom)
+                                close()
+                            }
+                            drawPath(path, Color(0x331769E0))
+                        }
+                        for (index in offsets.indices) {
+                            if (index > 0) drawLine(Primary, offsets[index - 1], offsets[index], strokeWidth = 3.dp.toPx())
+                            drawCircle(Primary, 5.dp.toPx(), offsets[index])
+                        }
+                    }
+                    points.forEach { point ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(point.label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text(brl(point.value), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) { Text("Total", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085)); Text(brl(total), fontWeight = FontWeight.Bold) }
+                Column(horizontalAlignment = Alignment.End) { Text("Grupos", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085)); Text("${entries.size}", fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
+private fun RecurringExpensesSection(
+    categories: List<CategoryEntity>,
+    viewModel: FinanceViewModel
+) {
+    val recurrences by viewModel.recurringExpenses.collectAsState(initial = emptyList())
+    val pending by viewModel.pendingRecurringOccurrences.collectAsState(initial = emptyList())
+    var editing by remember { mutableStateOf<RecurringExpenseEntity?>(null) }
+    var pendingDelete by remember { mutableStateOf<RecurringExpenseEntity?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val today = LocalDate.now()
+
+    LaunchedEffect(viewModel, today.toString()) {
+        viewModel.generateDueRecurringOccurrences(today)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Despesas recorrentes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.Autorenew, null, tint = Primary)
+        }
+        OutlinedButton(
+            onClick = { editing = null; showEditor = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Add, null)
+            Spacer(Modifier.width(6.dp))
+            Text("Adicionar recorrência")
+        }
+        pending.forEach { occurrence ->
+            val recurrence = recurrences.firstOrNull { it.id == occurrence.recurrenceId } ?: return@forEach
+            Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFFFFF7ED)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirme se esta cobrança aconteceu", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9A3412))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CloudOff, null, tint = Color(0xFFB54708), modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(recurrence.title, fontWeight = FontWeight.SemiBold)
+                            Text("${occurrence.occurrenceDate} • ${categories.firstOrNull { it.id == recurrence.categoryId }?.name ?: "Sem categoria"}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                        }
+                        Text(brl(recurrence.amountCents), fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { scope.launch { viewModel.skipRecurringOccurrence(occurrence.id) } },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Ignorar") }
+                        Button(
+                            onClick = { scope.launch { viewModel.confirmRecurringOccurrence(occurrence.id) } },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Confirmar gasto") }
+                    }
+                }
+            }
+        }
+        if (recurrences.isEmpty()) {
+            Text("Cadastre aluguel, internet e outras cobranças que se repetem.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+        } else {
+            recurrences.forEach { recurrence ->
+                Surface(shape = RoundedCornerShape(14.dp), color = Color.White) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(recurrence.title, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${brl(recurrence.amountCents)} • ${RecurringSchedule.label(recurrence.frequency)} • Próxima: ${recurrence.nextDate}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF667085)
+                            )
+                        }
+                        IconButton(onClick = { editing = recurrence; showEditor = true }) {
+                            Icon(Icons.Default.Edit, "Editar recorrência", tint = Primary)
+                        }
+                        IconButton(onClick = { viewModel.setRecurringExpenseActive(recurrence.id, !recurrence.isActive) }) {
+                            Icon(
+                                if (recurrence.isActive) Icons.Default.PauseCircleOutline else Icons.Default.PlayCircleOutline,
+                                if (recurrence.isActive) "Pausar" else "Ativar",
+                                tint = if (recurrence.isActive) Color(0xFFB54708) else Color(0xFF15803D)
+                            )
+                        }
+                        IconButton(onClick = { pendingDelete = recurrence }) {
+                            Icon(Icons.Default.DeleteOutline, "Excluir recorrência", tint = Color(0xFF667085))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { recurrence ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Excluir recorrência?") },
+            text = { Text("As ocorrências pendentes serão removidas. Os gastos já confirmados continuarão no histórico.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteRecurringExpense(recurrence.id)
+                    pendingDelete = null
+                }) { Text("Excluir") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (showEditor) {
+        val existing = editing
+        var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
+        var description by remember(existing) { mutableStateOf(existing?.description.orEmpty()) }
+        var amount by remember(existing) {
+            mutableStateOf(existing?.let { BigDecimal.valueOf(it.amountCents, 2).toPlainString().replace('.', ',') }.orEmpty())
+        }
+        var categoryId by remember(existing, categories) {
+            mutableStateOf(existing?.categoryId ?: categories.firstOrNull { !it.isArchived }?.id.orEmpty())
+        }
+        var frequency by remember(existing) { mutableStateOf(existing?.frequency ?: RecurringSchedule.MONTHLY) }
+        var startDate by remember(existing) { mutableStateOf(existing?.startDate ?: today.toString()) }
+        var endDate by remember(existing) { mutableStateOf(existing?.endDate.orEmpty()) }
+        var paymentMethod by remember(existing) { mutableStateOf(existing?.paymentMethod ?: ExpensePaymentMethod.UNKNOWN) }
+        var installmentCount by remember(existing) { mutableStateOf(existing?.installmentCount?.toString() ?: "1") }
+        var paymentMenu by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showEditor = false },
+            title = { Text(if (existing == null) "Nova despesa recorrente" else "Editar recorrência") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 480.dp)) {
+                    item { OutlinedTextField(title, { title = it; error = null }, label = { Text("Nome da despesa *") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+                    item { OutlinedTextField(amount, { amount = sanitizeMoneyInput(it); error = null }, label = { Text("Valor *") }, prefix = { Text("R$") }, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true) }
+                    item { Text("Categoria *", style = MaterialTheme.typography.labelMedium) }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(categories.filter { !it.isArchived || it.id == existing?.categoryId }) { category ->
+                                FilterChip(selected = categoryId == category.id, onClick = { categoryId = category.id }, label = { Text(category.name) })
+                            }
+                        }
+                    }
+                    item { Text("Frequência", style = MaterialTheme.typography.labelMedium) }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RecurringSchedule.frequencies.forEach { option ->
+                                item {
+                                    FilterChip(
+                                        selected = frequency == option,
+                                        onClick = { frequency = option },
+                                        label = { Text(RecurringSchedule.label(option)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item { DatePickerField(startDate, "Data inicial *") { startDate = it; error = null } }
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Data final (opcional)", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                            TextButton(onClick = { endDate = "" }) { Text("Sem término") }
+                        }
+                    }
+                    if (endDate.isNotBlank()) item { DatePickerField(endDate, "Data final") { endDate = it; error = null } }
+                    else item { OutlinedButton(onClick = { endDate = today.toString() }, modifier = Modifier.fillMaxWidth()) { Text("Definir data final") } }
+                    item { OutlinedTextField(description, { description = it }, label = { Text("Descrição") }, modifier = Modifier.fillMaxWidth(), minLines = 2) }
+                    item {
+                        ExposedDropdownMenuBox(expanded = paymentMenu, onExpandedChange = { paymentMenu = it }) {
+                            OutlinedTextField(
+                                value = ExpensePaymentMethod.label(paymentMethod),
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Forma de pagamento") },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(paymentMenu) },
+                                modifier = Modifier.fillMaxWidth().menuAnchor()
+                            )
+                            ExposedDropdownMenu(expanded = paymentMenu, onDismissRequest = { paymentMenu = false }) {
+                                (ExpensePaymentMethod.options + ExpensePaymentMethod.UNKNOWN).forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(ExpensePaymentMethod.label(option)) },
+                                        onClick = {
+                                            paymentMethod = option
+                                            installmentCount = if (option == ExpensePaymentMethod.CREDIT_INSTALLMENTS) "2" else "1"
+                                            paymentMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) item {
+                        OutlinedTextField(
+                            value = installmentCount,
+                            onValueChange = { installmentCount = it.filter(Char::isDigit).take(2) },
+                            label = { Text("Parcelas") },
+                            supportingText = { Text("De 2 a 36") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    error?.let { message -> item { Text(message, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) } }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cents = amountToCents(amount)
+                    when {
+                        title.isBlank() -> error = "Informe o nome da despesa."
+                        categoryId.isBlank() -> error = "Selecione uma categoria."
+                        cents == null || cents <= 0 -> error = "Informe um valor válido."
+                        else -> scope.launch {
+                            error = viewModel.saveRecurringExpense(
+                                existing?.id, categoryId, title, description, cents, paymentMethod,
+                                installmentCount.toIntOrNull() ?: 1, frequency, startDate, endDate.ifBlank { null }
+                            )
+                            if (error == null) {
+                                viewModel.generateDueRecurringOccurrences(today)
+                                showEditor = false
+                            }
+                        }
+                    }
+                }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { showEditor = false }) { Text("Cancelar") } }
+        )
+    }
+}
+
+@Composable
+private fun BudgetSection(
+    expenses: List<ExpenseEntity>,
+    categories: List<CategoryEntity>,
+    viewModel: FinanceViewModel
+) {
+    val budgets by viewModel.monthlyBudgets.collectAsState(initial = emptyList())
+    var month by remember { mutableStateOf(YearMonth.now()) }
+    var editingBudget by remember { mutableStateOf<MonthlyBudgetEntity?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    val monthKey = month.toString()
+    val monthBudgets = budgets.filter { it.month == monthKey }
+    val monthExpenses = expenses.filter { it.expenseDate.startsWith(monthKey) }
+    val scope = rememberCoroutineScope()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Orçamentos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { month = month.minusMonths(1) }) { Icon(Icons.Default.ChevronLeft, "Mês anterior") }
+            Text(month.format(DateTimeFormatter.ofPattern("MM/yyyy")), style = MaterialTheme.typography.labelLarge)
+            IconButton(onClick = { month = month.plusMonths(1) }) { Icon(Icons.Default.ChevronRight, "Próximo mês") }
+        }
+        OutlinedButton(
+            onClick = { editingBudget = null; showEditor = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Add, null)
+            Spacer(Modifier.width(6.dp))
+            Text("Definir orçamento para ${month.month.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-BR")).replaceFirstChar { it.uppercase() }}")
+        }
+        if (monthBudgets.isEmpty()) {
+            Text("Ainda não há limites definidos para este mês.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+        } else {
+            monthBudgets.sortedBy { it.categoryId != null }.forEach { budget ->
+                val spend = if (budget.categoryId == null) {
+                    monthExpenses.sumOf { it.amountCents }
+                } else {
+                    monthExpenses.filter { it.categoryId == budget.categoryId }.sumOf { it.amountCents }
+                }
+                val fraction = spend.toFloat() / budget.limitCents.toFloat()
+                val percent = (fraction * 100).toInt()
+                val alertColor = when {
+                    fraction >= 1f -> Color(0xFFB42318)
+                    fraction >= 0.8f -> Color(0xFFC2410C)
+                    fraction >= 0.5f -> Color(0xFFB7791F)
+                    else -> Color(0xFF15803D)
+                }
+                val title = budget.categoryId?.let { id -> categories.firstOrNull { it.id == id }?.name ?: "Categoria arquivada" } ?: "Orçamento geral"
+                Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { editingBudget = budget; showEditor = true }) { Text("Editar") }
+                            IconButton(onClick = { viewModel.deleteMonthlyBudget(budget.id) }) {
+                                Icon(Icons.Default.DeleteOutline, "Excluir orçamento", tint = Color(0xFF667085))
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${brl(spend)} / ${brl(budget.limitCents)}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text("$percent%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = alertColor)
+                        }
+                        Box(Modifier.fillMaxWidth().height(9.dp).clip(CircleShape).background(Color(0xFFE8EEF7))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).clip(CircleShape).background(alertColor))
+                        }
+                        val remaining = budget.limitCents - spend
                         Text(
-                            if (pendingCount > 0) "$pendingCount alterações salvas neste aparelho; sincronização pendente"
-                            else "Dados atualizados neste aparelho",
+                            when {
+                                remaining < 0 -> "Limite ultrapassado em ${brl(-remaining)}"
+                                fraction >= 1f -> "Orçamento atingido"
+                                fraction >= 0.8f -> "Atenção: restam ${brl(remaining)} do limite"
+                                fraction >= 0.5f -> "Mais da metade utilizada • restam ${brl(remaining)}"
+                                else -> "Restam ${brl(remaining)}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF9A3412)
+                            color = alertColor
                         )
                     }
                 }
             }
         }
-        item { SectionTitle("Gastos por categoria") }
-        item {
-            val totals = monthExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
-            if (totals.isEmpty()) EmptyState("Ainda não há gastos", "Adicione seu primeiro lançamento usando o botão +.", Icons.Default.ReceiptLong)
-            else CategoryDonut(categories, totals)
+    }
+
+    if (showEditor) {
+        val existing = editingBudget
+        var selectedCategory by remember(existing) { mutableStateOf(existing?.categoryId ?: "GENERAL") }
+        var amount by remember(existing) {
+            mutableStateOf(existing?.let { BigDecimal.valueOf(it.limitCents, 2).toPlainString().replace('.', ',') }.orEmpty())
         }
-        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Últimos gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); TextButton(onClick = onAllExpenses) { Text("Ver todos →") } } }
-        val recent = monthExpenses.take(8)
-        if (recent.isEmpty()) item { EmptyState("Nenhum lançamento", "Os gastos deste mês aparecerão aqui.", Icons.Default.AddCard) }
-        else items(recent) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
+        var categoryMenu by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showEditor = false },
+            title = { Text(if (existing == null) "Novo orçamento" else "Editar orçamento") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box {
+                        OutlinedButton(onClick = { categoryMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                if (selectedCategory == "GENERAL") "Orçamento geral"
+                                else categories.firstOrNull { it.id == selectedCategory }?.name ?: "Categoria"
+                            )
+                        }
+                        DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                            DropdownMenuItem(text = { Text("Orçamento geral") }, onClick = { selectedCategory = "GENERAL"; categoryMenu = false })
+                            categories.filter { !it.isArchived }.forEach { category ->
+                                DropdownMenuItem(text = { Text(category.name) }, onClick = { selectedCategory = category.id; categoryMenu = false })
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = sanitizeMoneyInput(it); error = null },
+                        label = { Text("Limite mensal") },
+                        prefix = { Text("R$") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    error?.let { Text(it, color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cents = amountToCents(amount)
+                    if (cents == null || cents <= 0L) {
+                        error = "Informe um limite válido maior que zero."
+                    } else {
+                        scope.launch {
+                            error = viewModel.saveMonthlyBudget(monthKey, selectedCategory.takeUnless { it == "GENERAL" }, cents)
+                            if (error == null) showEditor = false
+                        }
+                    }
+                }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { showEditor = false }) { Text("Cancelar") } }
+        )
     }
 }
 
@@ -715,6 +1209,9 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
     var minimum by remember { mutableStateOf("") }
     var maximum by remember { mutableStateOf("") }
     var selectedCategories by remember { mutableStateOf(emptySet<String>()) }
+    var selectedPaymentMethods by remember { mutableStateOf(emptySet<String>()) }
+    var reportChart by remember { mutableStateOf("Categoria") }
+    var reportChartType by remember { mutableStateOf("Rosca") }
     var exportStatus by remember { mutableStateOf<String?>(null) }
     val minCents = amountToCents(minimum)
     val maxCents = amountToCents(maximum)
@@ -729,10 +1226,15 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
         (fromDate.isBlank() || expense.expenseDate >= fromDate) &&
             (toDate.isBlank() || expense.expenseDate <= toDate) &&
             (selectedCategories.isEmpty() || expense.categoryId in selectedCategories) &&
+            (selectedPaymentMethods.isEmpty() || expense.paymentMethod in selectedPaymentMethods) &&
             (minCents == null || expense.amountCents >= minCents) &&
             (maxCents == null || expense.amountCents <= maxCents)
     }
     val totals = reportExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+    val paymentTotals = reportExpenses.groupBy { it.paymentMethod }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+    val paymentCounts = reportExpenses.groupBy { it.paymentMethod }.mapValues { it.value.size }
+    val dailyTotals = reportExpenses.groupBy { it.expenseDate }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+    val dayOfMonthTotals = reportExpenses.groupBy { it.expenseDate.takeLast(2) }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
     val reportMonth = toDate.takeIf { it.isNotBlank() }
         ?.let { runCatching { YearMonth.from(LocalDate.parse(it)) }.getOrNull() }
         ?: YearMonth.now()
@@ -740,11 +1242,13 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
         if (uri != null) {
             runCatching {
                 val csv = buildString {
-                    appendLine("data;titulo;descricao;categoria;valor")
+                    appendLine("data;titulo;descricao;categoria;forma_pagamento;parcelas;valor")
                     reportExpenses.forEach { expense ->
                         val category = categories.firstOrNull { it.id == expense.categoryId }?.name.orEmpty()
+                        val payment = ExpensePaymentMethod.label(expense.paymentMethod)
+                        val installments = if (expense.paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) expense.installmentCount.toString() else ""
                         val amount = BigDecimal.valueOf(expense.amountCents, 2).toPlainString().replace('.', ',')
-                        appendLine(listOf(expense.expenseDate, expense.title, expense.description, category, amount).joinToString(";") { csvField(it) })
+                        appendLine(listOf(expense.expenseDate, expense.title, expense.description, category, payment, installments, amount).joinToString(";") { csvField(it) })
                     }
                 }
                 context.contentResolver.openOutputStream(uri)?.use { it.write(("\uFEFF" + csv).toByteArray(Charsets.UTF_8)) }
@@ -818,6 +1322,21 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
                 }
             }
         }
+        item { Text("Forma de pagamento", fontWeight = FontWeight.SemiBold) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(listOf(ExpensePaymentMethod.UNKNOWN) + ExpensePaymentMethod.options) { method ->
+                    FilterChip(
+                        selected = method in selectedPaymentMethods,
+                        onClick = {
+                            selectedPaymentMethods = if (method in selectedPaymentMethods) selectedPaymentMethods - method
+                            else selectedPaymentMethods + method
+                        },
+                        label = { Text(ExpensePaymentMethod.label(method)) }
+                    )
+                }
+            }
+        }
         item {
             TextButton(onClick = {
                 fromDate = ""
@@ -825,6 +1344,7 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
                 minimum = ""
                 maximum = ""
                 selectedCategories = emptySet()
+                selectedPaymentMethods = emptySet()
             }) { Text("Limpar filtros") }
         }
         filterError?.let { message ->
@@ -839,13 +1359,96 @@ fun ReportsScreen(expenses: List<ExpenseEntity>, categories: List<CategoryEntity
         }
         exportStatus?.let { status -> item { Text(status, style = MaterialTheme.typography.bodySmall, color = if (status.startsWith("Falha")) Color(0xFFB42318) else Color(0xFF15803D)) } }
         item { Surface(shape = RoundedCornerShape(18.dp), color = Navy) { Column(Modifier.fillMaxWidth().padding(20.dp)) { Text("Total do período", color = Color.White.copy(alpha = 0.75f)); Text(brl(currentTotal), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White); Text(if (fromDate.isBlank() && toDate.isBlank()) "Todo o período" else "${fromDate.ifBlank { "Início" }} até ${toDate.ifBlank { "Hoje" }}", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall) } } }
-        item { SectionTitle("Evolução mensal") }
-        item { MonthlyBarChart(reportExpenses, reportMonth) }
+        item { SectionTitle("Gráficos do relatório") }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Agrupar por", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Evolução mensal", "Categoria", "Forma de pagamento", "Dia do mês").forEach { option ->
+                        item { FilterChip(selected = reportChart == option, onClick = { reportChart = option }, label = { Text(option) }) }
+                    }
+                }
+                Text("Tipo de gráfico", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Rosca", "Pizza", "Barras", "Linha", "Área", "Pareto").forEach { option ->
+                        item { FilterChip(selected = reportChartType == option, onClick = { reportChartType = option }, label = { Text(option) }) }
+                    }
+                }
+            }
+        }
+        item {
+            if (reportExpenses.isEmpty()) {
+                EmptyState("Sem dados", "Não há despesas no período selecionado.", Icons.Default.BarChart)
+            } else {
+                val data = when (reportChart) {
+                    "Evolução mensal" -> (5 downTo 0).map { offset ->
+                        val month = reportMonth.minusMonths(offset.toLong())
+                        ChartDatum(month.month.getDisplayName(TextStyle.SHORT, Locale.forLanguageTag("pt-BR")).replace(".", ""), reportExpenses.filter { it.expenseDate.take(7) == month.toString() }.sumOf { it.amountCents }, chartColors[(5 - offset) % chartColors.size])
+                    }
+                    "Forma de pagamento" -> paymentTotals.entries.sortedByDescending { it.value }.mapIndexed { index, entry -> ChartDatum(ExpensePaymentMethod.label(entry.key), entry.value, chartColors[index % chartColors.size]) }
+                    "Dia do mês" -> dayOfMonthTotals.entries.sortedBy { it.key }.mapIndexed { index, entry -> ChartDatum(entry.key, entry.value, chartColors[index % chartColors.size]) }
+                    else -> totals.entries.sortedByDescending { it.value }.mapIndexed { index, entry ->
+                        val category = categories.firstOrNull { it.id == entry.key }
+                        ChartDatum(category?.name ?: "Sem categoria", entry.value, category?.let { categoryColor(it.colorHex) } ?: chartColors[index % chartColors.size])
+                    }
+                }
+                ExpenseChart(chartType = reportChartType, data = data)
+            }
+        }
+        item { SectionTitle("Por forma de pagamento") }
+        if (paymentTotals.isEmpty()) {
+            item { EmptyState("Sem dados", "Não há formas de pagamento no período selecionado.", Icons.Default.CreditCard) }
+        } else {
+            val mostUsed = paymentCounts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { paymentTotals[it.key] ?: 0L }).first()
+            item {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFEAF2FF)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Forma mais utilizada", style = MaterialTheme.typography.bodySmall, color = Primary)
+                        Text(ExpensePaymentMethod.label(mostUsed.key), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("${mostUsed.value} despesas • ${brl(paymentTotals[mostUsed.key] ?: 0L)}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                    }
+                }
+            }
+            paymentTotals.entries.sortedByDescending { it.value }.forEach { entry ->
+                item {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Color.White) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Payments, null, tint = Primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(ExpensePaymentMethod.label(entry.key), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(brl(entry.value), fontWeight = FontWeight.Bold)
+                                Text("${paymentCounts[entry.key] ?: 0} lançamentos", style = MaterialTheme.typography.bodySmall, color = Color(0xFF667085))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { SectionTitle("Dias que mais gastei") }
+        if (dailyTotals.isEmpty()) {
+            item { EmptyState("Sem dados", "Não há despesas no período selecionado.", Icons.Default.CalendarMonth) }
+        } else {
+            val busiestDays = dailyTotals.entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenByDescending { it.key }).take(10)
+            busiestDays.forEachIndexed { index, entry ->
+                item {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Color.White) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(34.dp).clip(CircleShape).background(if (index == 0) Primary else Color(0xFFB7D0F8)), contentAlignment = Alignment.Center) {
+                                Text("${index + 1}", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(entry.key, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                            Text(brl(entry.value), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
         item { SectionTitle("Por categoria") }
         if (totals.isEmpty()) {
             item { EmptyState("Sem dados", "Não há despesas no período selecionado.", Icons.Default.BarChart) }
         } else {
-            item { CategoryDonut(categories, totals) }
             totals.entries.sortedByDescending { it.value }.forEach { entry ->
                 val category = categories.firstOrNull { it.id == entry.key }
                 item {
@@ -887,6 +1490,66 @@ private fun MonthlyBarChart(expenses: List<ExpenseEntity>, selectedMonth: YearMo
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(month.month.getDisplayName(TextStyle.SHORT, Locale.forLanguageTag("pt-BR")).replace(".", ""), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayOfMonthChart(totals: Map<String, Long>) {
+    val entries = totals.entries.sortedBy { it.key }.take(31)
+    val max = (entries.maxOfOrNull { it.value } ?: 1L).coerceAtLeast(1L)
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Row(Modifier.fillMaxWidth().height(148.dp).padding(horizontal = 12.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+            entries.forEach { entry ->
+                val fraction = entry.value.toFloat() / max
+                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    Box(Modifier.width(10.dp).height((4f + 84f * fraction).dp).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(Primary))
+                    Spacer(Modifier.height(6.dp))
+                    if (entries.size <= 16 || entry.key.toIntOrNull()?.rem(5) == 0) {
+                        Text(entry.key, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentMethodChart(totals: Map<String, Long>) {
+    val entries = totals.entries.sortedByDescending { it.value }.take(7)
+    val max = (entries.maxOfOrNull { it.value } ?: 1L).coerceAtLeast(1L)
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            entries.forEach { entry ->
+                val fraction = entry.value.toFloat() / max
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(ExpensePaymentMethod.label(entry.key), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(brl(entry.value), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color(0xFFE8EEF7)) ) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(CircleShape).background(Primary))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailySpendChart(totals: Map<String, Long>) {
+    val entries = totals.entries.sortedByDescending { it.value }.take(7)
+    val max = (entries.maxOfOrNull { it.value } ?: 1L).coerceAtLeast(1L)
+    Surface(shape = RoundedCornerShape(18.dp), color = Color.White) {
+        Row(Modifier.fillMaxWidth().height(148.dp).padding(horizontal = 12.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            entries.sortedBy { it.key }.forEach { entry ->
+                val fraction = entry.value.toFloat() / max
+                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    Box(Modifier.width(22.dp).height((4f + 84f * fraction).dp).clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)).background(Primary))
+                    Spacer(Modifier.height(6.dp))
+                    Text(runCatching { LocalDate.parse(entry.key).format(DateTimeFormatter.ofPattern("dd/MM")) }.getOrElse { entry.key }, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -979,6 +1642,15 @@ fun SettingsScreen(
                         Text("Despesas, categorias e faturas são salvas primeiro no Room. Os dados remotos são importados em lotes de até 250 registros.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF9A3412))
                     }
                 }
+            }
+        }
+        item {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Minhas Finanças", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Color(0xFF667085))
+                Text("Versão ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF98A2B3))
             }
         }
     }
@@ -1329,11 +2001,28 @@ private fun createReportPdf(month: YearMonth, expenses: List<ExpenseEntity>, cat
     val lines = buildList {
         add("Total de despesas: ${brl(expenses.sumOf { it.amountCents })}")
         add("Lançamentos: ${expenses.size}")
+        val paymentTotals = expenses.groupBy { it.paymentMethod }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+        val paymentCounts = expenses.groupBy { it.paymentMethod }.mapValues { it.value.size }
+        val mostUsed = paymentCounts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { paymentTotals[it.key] ?: 0L }).firstOrNull()
+        if (mostUsed != null) {
+            add("Forma mais utilizada: ${ExpensePaymentMethod.label(mostUsed.key)} (${mostUsed.value} lançamentos)")
+        }
+        val busiestDays = expenses.groupBy { it.expenseDate }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
+            .entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenByDescending { it.key }).take(5)
+        add("Dias que mais gastei:")
+        busiestDays.forEach { add("${it.key}: ${brl(it.value)}") }
         add("")
-        add("Data | Título | Categoria | Valor")
+        add("Por forma de pagamento:")
+        paymentTotals.entries.sortedByDescending { it.value }.forEach {
+            add("${ExpensePaymentMethod.label(it.key)}: ${brl(it.value)} (${paymentCounts[it.key] ?: 0} lançamentos)")
+        }
+        add("")
+        add("Data | Título | Categoria | Forma | Valor")
         expenses.forEach { expense ->
             val category = categories.firstOrNull { it.id == expense.categoryId }?.name ?: "Sem categoria"
-            add("${expense.expenseDate} | ${expense.title.take(48)} | ${category.take(24)} | ${brl(expense.amountCents)}")
+            val payment = ExpensePaymentMethod.label(expense.paymentMethod)
+            val installments = if (expense.paymentMethod == ExpensePaymentMethod.CREDIT_INSTALLMENTS) " (${expense.installmentCount}x)" else ""
+            add("${expense.expenseDate} | ${expense.title.take(48)} | ${category.take(24)} | ${payment}${installments} | ${brl(expense.amountCents)}")
         }
     }
 

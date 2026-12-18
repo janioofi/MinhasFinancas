@@ -7,7 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class], version = 4, exportSchema = false)
+@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class, MonthlyBudgetEntity::class, RecurringExpenseEntity::class, RecurringOccurrenceEntity::class], version = 6, exportSchema = false)
 abstract class FinanceDatabase : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -17,6 +17,8 @@ abstract class FinanceDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_1_2)
                 .addMigrations(MIGRATION_2_3)
                 .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_4_5)
+                .addMigrations(MIGRATION_5_6)
                 .build().also { instance = it }
         }
 
@@ -57,6 +59,54 @@ abstract class FinanceDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE expenses ADD COLUMN paymentMethod TEXT NOT NULL DEFAULT 'UNKNOWN'")
                 db.execSQL("ALTER TABLE expenses ADD COLUMN installmentCount INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS monthly_budgets (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        month TEXT NOT NULL,
+                        categoryId TEXT,
+                        limitCents INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_monthly_budgets_month_categoryId ON monthly_budgets(month, categoryId)")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS recurring_expenses (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        categoryId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        amountCents INTEGER NOT NULL,
+                        paymentMethod TEXT NOT NULL,
+                        installmentCount INTEGER NOT NULL,
+                        frequency TEXT NOT NULL,
+                        startDate TEXT NOT NULL,
+                        endDate TEXT,
+                        nextDate TEXT NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS recurring_occurrences (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        recurrenceId TEXT NOT NULL,
+                        occurrenceDate TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        expenseId TEXT,
+                        createdAt INTEGER NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_recurring_occurrences_recurrenceId_occurrenceDate ON recurring_occurrences(recurrenceId, occurrenceDate)")
             }
         }
     }

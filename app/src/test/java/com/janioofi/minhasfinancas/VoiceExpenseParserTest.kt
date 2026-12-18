@@ -61,4 +61,63 @@ class VoiceExpenseParserTest {
         assertEquals("2026-12-13", parsed.date)
         assertEquals("Padaria", parsed.title)
     }
+
+    @Test
+    fun prefersLongestMatchingCategoryName() {
+        val nestedCategories = categories + listOf(
+            CategoryEntity("market", "Mercado", colorHex = "#FF0000"),
+            CategoryEntity("organic-market", "Mercado orgânico", colorHex = "#00FF00")
+        )
+
+        val parsed = VoiceExpenseParser.parse("mercado orgânico 35 reais hoje", nestedCategories, LocalDate.parse("2026-12-17"))
+
+        assertEquals("organic-market", parsed.categoryId)
+        assertEquals(3500L, parsed.amountCents)
+        assertEquals("", parsed.title)
+    }
+
+    @Test
+    fun ignoresArchivedCategoriesAndAcceptsAccentlessSpokenName() {
+        val withArchived = categories + CategoryEntity(
+            "archived",
+            "Saúde",
+            colorHex = "#FF0000",
+            isArchived = true
+        )
+
+        val parsed = VoiceExpenseParser.parse(
+            "paguei 18 reais na farmacia categoria Saude hoje",
+            withArchived,
+            LocalDate.parse("2026-12-17")
+        )
+
+        assertEquals(null, parsed.categoryId)
+        assertEquals(1800L, parsed.amountCents)
+        assertEquals("Farmacia saude", parsed.title)
+    }
+
+    @Test
+    fun parsesRelativeDatesAndDoesNotInventMissingAmount() {
+        val reference = LocalDate.parse("2026-12-17")
+
+        val tomorrow = VoiceExpenseParser.parse("cinema depois de amanha", categories, reference)
+        val missingAmount = VoiceExpenseParser.parse("paguei no mercado ontem", categories, reference)
+
+        assertEquals("2026-12-19", tomorrow.date)
+        assertEquals(null, tomorrow.amountCents)
+        assertEquals("2026-12-16", missingAmount.date)
+        assertEquals(null, missingAmount.amountCents)
+    }
+
+    @Test
+    fun invalidCalendarDateDoesNotCrashParser() {
+        val parsed = VoiceExpenseParser.parse(
+            "paguei 10 reais dia 31 de fevereiro",
+            categories,
+            LocalDate.parse("2026-12-17")
+        )
+
+        assertEquals(1000L, parsed.amountCents)
+        assertEquals(null, parsed.date)
+    }
 }
