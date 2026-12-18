@@ -218,8 +218,8 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
 
     private fun upsertExpense(connection: Connection, expense: ExpenseEntity): Int {
         val sql = """
-            INSERT INTO expenses (id, category_id, title, description, amount, expense_date, payment_method, installment_count, version, updated_at, deleted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+            INSERT INTO expenses (id, category_id, title, description, amount, expense_date, payment_method, installment_count, version, created_at, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(? / 1000.0), CURRENT_TIMESTAMP, ?)
             ON CONFLICT (id) DO UPDATE SET
                 category_id = EXCLUDED.category_id,
                 title = EXCLUDED.title,
@@ -257,8 +257,9 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
             statement.setString(7, expense.paymentMethod)
             statement.setInt(8, expense.installmentCount)
             statement.setInt(9, expense.version)
-            if (expense.deletedAt == null) statement.setNull(10, Types.TIMESTAMP)
-            else statement.setObject(10, java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(expense.deletedAt), java.time.ZoneOffset.UTC))
+            statement.setLong(10, expense.createdAt)
+            if (expense.deletedAt == null) statement.setNull(11, Types.TIMESTAMP)
+            else statement.setObject(11, java.time.OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(expense.deletedAt), java.time.ZoneOffset.UTC))
             statement.executeQuery().use { result ->
                 check(result.next()) { "Conflito de versão no gasto '${expense.title}'. Sincronização interrompida sem sobrescrever dados." }
                 result.getInt(1)
@@ -414,6 +415,7 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
         val expenses = mutableListOf<ExpenseEntity>()
         connection.prepareStatement(
             """SELECT id, category_id, title, description, amount, expense_date, payment_method, installment_count, version,
+                (extract(epoch from created_at) * 1000)::bigint,
                 (extract(epoch from updated_at) * 1000)::bigint,
                 (extract(epoch from deleted_at) * 1000)::bigint
                 FROM expenses
@@ -436,8 +438,9 @@ class PostgresDirectClient(private val settings: PostgresSettings, private val p
                         paymentMethod = result.getString(7),
                         installmentCount = result.getInt(8),
                         version = result.getInt(9),
-                        updatedAt = result.getLong(10),
-                        deletedAt = if (result.getObject(11) == null) null else result.getLong(11),
+                        createdAt = result.getLong(10),
+                        updatedAt = result.getLong(11),
+                        deletedAt = if (result.getObject(12) == null) null else result.getLong(12),
                         syncState = "SYNCED"
                     )
                 }

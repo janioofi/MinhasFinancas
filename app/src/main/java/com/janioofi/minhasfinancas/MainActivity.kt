@@ -34,9 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,7 +80,7 @@ fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = lightColorScheme(primary = Primary, secondary = Color(0xFF12A594), background = Background, surface = Color.White, onSurface = Navy), content = content)
 }
 
-private data class Destination(val label: String, val icon: ImageVector)
+private data class Destination(val label: String, val icon: ImageVector, val title: String = label)
 private data class ChartDatum(val label: String, val value: Long, val color: Color)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -304,6 +306,7 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
     val destinations = listOf(
         Destination("Início", Icons.Default.Home),
         Destination("Categorias", Icons.Default.Category),
+        Destination("Plano", Icons.Default.EventNote, "Planejamento"),
         Destination("Cartões", Icons.Default.CreditCard),
         Destination("Relatórios", Icons.Default.BarChart),
         Destination("Ajustes", Icons.Default.Settings)
@@ -311,7 +314,7 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
 
     Scaffold(
         containerColor = Background,
-        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Color.White), title = { Text(if (showingHistory) "Todos os gastos" else destinations[selected].label, fontWeight = FontWeight.Bold) }, navigationIcon = { if (showingHistory) IconButton(onClick = { showingHistory = false }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) } }) },
+        topBar = { TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = Navy, titleContentColor = Color.White), title = { Text(if (showingHistory) "Todos os gastos" else destinations[selected].title, fontWeight = FontWeight.Bold) }, navigationIcon = { if (showingHistory) IconButton(onClick = { showingHistory = false }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) } }) },
         floatingActionButton = {
             if (!showingHistory && (selected == 0 || selected == 1)) {
                 Box {
@@ -341,7 +344,14 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
         },
         bottomBar = {
             if (!showingHistory) NavigationBar(containerColor = Color.White) {
-                destinations.forEachIndexed { index, item -> NavigationBarItem(selected == index, { selected = index }, { Icon(item.icon, null) }, label = { Text(item.label) }) }
+                destinations.forEachIndexed { index, item ->
+                    NavigationBarItem(
+                        selected = selected == index,
+                        onClick = { selected = index },
+                        icon = { Icon(item.icon, null) },
+                        label = { Text(item.label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -349,11 +359,12 @@ private fun MainFinanceContent(viewModel: FinanceViewModel, credentials: SavedCr
             if (showingHistory) {
                 HistoryScreen(expenses, categories, viewModel) { expenseEdit = it; showExpense = true }
             } else when (selected) {
-                0 -> Dashboard(expenses, categories, viewModel, { expenseEdit = null; showExpense = true }, { expenseEdit = it; showExpense = true }, { showingHistory = true })
+                0 -> Dashboard(expenses, categories, viewModel, { expenseEdit = it; showExpense = true }, { showingHistory = true })
                 1 -> CategoriesScreen(categories, expenses, viewModel, { categoryEdit = null; showCategory = true }, { categoryEdit = it; showCategory = true })
-                2 -> CreditCardsScreen(creditCards, cardPayments, viewModel)
-                3 -> ReportsScreen(expenses, categories)
-                4 -> SettingsScreen(viewModel, credentials, syncing, syncMessage, startSync)
+                2 -> PlanningScreen(expenses, categories, viewModel)
+                3 -> CreditCardsScreen(creditCards, cardPayments, viewModel)
+                4 -> ReportsScreen(expenses, categories)
+                5 -> SettingsScreen(viewModel, credentials, syncing, syncMessage, startSync)
             }
         }
     }
@@ -476,9 +487,7 @@ private fun DatePickerField(value: String, label: String, onDateSelected: (Strin
 }
 
 @Composable
-fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onAdd: () -> Unit, onEdit: (ExpenseEntity) -> Unit, onAllExpenses: () -> Unit) {
-    var dashboardChart by remember { mutableStateOf("Categoria") }
-    var dashboardChartType by remember { mutableStateOf("Rosca") }
+fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, viewModel: FinanceViewModel, onEdit: (ExpenseEntity) -> Unit, onAllExpenses: () -> Unit) {
     val month = YearMonth.now()
     val monthExpenses = expenses.filter { it.expenseDate.take(7) == month.toString() }
     val total = monthExpenses.sumOf { it.amountCents }
@@ -500,47 +509,22 @@ fun Dashboard(expenses: List<ExpenseEntity>, categories: List<CategoryEntity>, v
                 }
             }
         }
-        item { SectionTitle("Gráficos de gastos") }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Agrupar por", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Categoria", "Forma de pagamento", "Dia do mês").forEach { option ->
-                        item { FilterChip(selected = dashboardChart == option, onClick = { dashboardChart = option }, label = { Text(option) }) }
-                    }
-                }
-                Text("Tipo de gráfico", style = MaterialTheme.typography.labelLarge)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("Rosca", "Pizza", "Barras", "Linha", "Área", "Pareto").forEach { option ->
-                        item { FilterChip(selected = dashboardChartType == option, onClick = { dashboardChartType = option }, label = { Text(option) }) }
-                    }
-                }
-            }
-        }
-        item {
-            if (monthExpenses.isEmpty()) {
-                EmptyState("Ainda não há gastos", "Adicione seu primeiro lançamento usando o botão +.", Icons.Default.ReceiptLong)
-            } else {
-                val data = when (dashboardChart) {
-                    "Forma de pagamento" -> monthExpenses.groupBy { it.paymentMethod }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
-                        .entries.sortedByDescending { it.value }.mapIndexed { index, entry -> ChartDatum(ExpensePaymentMethod.label(entry.key), entry.value, chartColors[index % chartColors.size]) }
-                    "Dia do mês" -> monthExpenses.groupBy { it.expenseDate.takeLast(2) }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
-                        .entries.sortedBy { it.key }.mapIndexed { index, entry -> ChartDatum(entry.key, entry.value, chartColors[index % chartColors.size]) }
-                    else -> monthExpenses.groupBy { it.categoryId }.mapValues { it.value.sumOf { expense -> expense.amountCents } }
-                        .entries.sortedByDescending { it.value }.mapIndexed { index, entry ->
-                            val category = categories.firstOrNull { it.id == entry.key }
-                            ChartDatum(category?.name ?: "Sem categoria", entry.value, category?.let { categoryColor(it.colorHex) } ?: chartColors[index % chartColors.size])
-                        }
-                }
-                ExpenseChart(chartType = dashboardChartType, data = data)
-            }
-        }
+        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Últimos gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); TextButton(onClick = onAllExpenses) { Text("Ver todos →") } } }
+        val recent = expenses.sortedWith(compareByDescending<ExpenseEntity> { it.createdAt }.thenByDescending { it.id }).take(8)
+        if (recent.isEmpty()) item { EmptyState("Nenhum lançamento", "Os gastos adicionados aparecerão aqui.", Icons.Default.AddCard) }
+        else items(recent) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
+    }
+}
+
+@Composable
+private fun PlanningScreen(
+    expenses: List<ExpenseEntity>,
+    categories: List<CategoryEntity>,
+    viewModel: FinanceViewModel
+) {
+    LazyColumn(contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 88.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { BudgetSection(expenses, categories, viewModel) }
         item { RecurringExpensesSection(categories, viewModel) }
-        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Text("Últimos gastos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)); TextButton(onClick = onAllExpenses) { Text("Ver todos →") } } }
-        val recent = monthExpenses.take(8)
-        if (recent.isEmpty()) item { EmptyState("Nenhum lançamento", "Os gastos deste mês aparecerão aqui.", Icons.Default.AddCard) }
-        else items(recent) { expense -> ExpenseRow(expense, categories, viewModel) { onEdit(expense) } }
     }
 }
 
@@ -559,11 +543,21 @@ private fun ExpenseChart(chartType: String, data: List<ChartDatum>) {
                 "Pizza", "Rosca" -> {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Canvas(Modifier.size(150.dp).padding(8.dp)) {
+                            val donut = chartType == "Rosca"
+                            val strokeWidth = if (donut) 38.dp.toPx() else 0f
+                            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+                            val arcTopLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
                             var start = -90f
                             entries.forEach { entry ->
                                 val sweep = entry.value.toFloat() / total * 360f
-                                drawArc(entry.color, start, sweep, true,
-                                    style = if (chartType == "Rosca") Stroke(38.dp.toPx(), cap = StrokeCap.Butt) else Stroke(0f)
+                                drawArc(
+                                    color = entry.color,
+                                    startAngle = start,
+                                    sweepAngle = sweep,
+                                    useCenter = !donut,
+                                    topLeft = arcTopLeft,
+                                    size = arcSize,
+                                    style = if (donut) Stroke(strokeWidth, cap = StrokeCap.Butt) else Fill
                                 )
                                 start += sweep
                             }

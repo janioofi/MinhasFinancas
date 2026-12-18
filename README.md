@@ -2,6 +2,13 @@
 
 Aplicativo Android de controle financeiro pessoal desenvolvido em **Kotlin** com **Jetpack Compose**. Ele permite registrar despesas, organizar categorias, acompanhar formas de pagamento e analisar os gastos por meio de relatórios e gráficos configuráveis.
 
+## Versão 2.1
+
+- Corrige os gráficos de pizza e rosca e mantém os gráficos somente em **Relatórios**.
+- Organiza orçamentos e despesas recorrentes na aba **Planejamento**.
+- Ordena os gastos recentes pela data de criação, sem alterar a posição ao editar.
+- Atualiza o ícone do aplicativo e ajusta os rótulos da navegação.
+
 ## Principais recursos
 
 - Cadastro, edição e exclusão de despesas.
@@ -30,17 +37,15 @@ A tela inicial apresenta:
 
 - Total de gastos do mês.
 - Variação em relação ao mês anterior.
-- Estado da sincronização.
-- Últimos gastos.
-- Gráficos configuráveis para o mês atual.
-- Orçamentos mensais com progresso, valores restantes e avisos a partir de 50%, 80% e 100% do limite.
-- Despesas recorrentes com fila de confirmações pendentes.
+- Últimos gastos adicionados, do mais recente para o mais antigo.
+
+Os gráficos de gastos aparecem somente na aba **Relatórios**. Orçamentos mensais e despesas recorrentes ficam juntos na aba **Planejamento**, separados da tela inicial.
 
 Os orçamentos podem ser definidos para o total de gastos ou individualmente por categoria. É possível navegar entre meses para consultar e manter o histórico. Os limites são armazenados localmente no aparelho.
 
-As recorrências possuem categoria, valor, frequência, início e data final opcional. Ao abrir a tela inicial, ocorrências vencidas são colocadas na fila de confirmação; somente **Confirmar gasto** cria a despesa e ela passa a fazer parte dos relatórios. **Ignorar** descarta aquela cobrança sem criar um lançamento. As recorrências são armazenadas localmente e a geração é executada quando o aplicativo está aberto, não em segundo plano.
+As recorrências possuem categoria, valor, frequência, início e data final opcional. Ao abrir a aba **Planejamento**, ocorrências vencidas são colocadas na fila de confirmação; somente **Confirmar gasto** cria a despesa e ela passa a fazer parte dos relatórios. **Ignorar** descarta aquela cobrança sem criar um lançamento. As recorrências são armazenadas localmente e a geração é executada quando o aplicativo está aberto, não em segundo plano.
 
-É possível agrupar os dados por:
+Na aba **Relatórios**, é possível agrupar os dados por:
 
 - Categoria
 - Forma de pagamento
