@@ -52,7 +52,8 @@ data class ExpenseEntity(
     val deletedAt: Long? = null,
     val syncState: String = "PENDING",
     @ColumnInfo(defaultValue = "'UNKNOWN'") val paymentMethod: String = ExpensePaymentMethod.UNKNOWN,
-    @ColumnInfo(defaultValue = "1") val installmentCount: Int = 1
+    @ColumnInfo(defaultValue = "1") val installmentCount: Int = 1,
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = System.currentTimeMillis()
 )
 
 @Entity(tableName = "credit_cards")

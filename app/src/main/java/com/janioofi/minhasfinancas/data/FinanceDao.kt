@@ -27,7 +27,7 @@ interface FinanceDao {
     suspend fun updateCategory(id: String, name: String, colorHex: String, iconKey: String, now: Long = System.currentTimeMillis())
     @Query("UPDATE categories SET isArchived = :archived, updatedAt = :now, version = version + 1, syncState = 'PENDING' WHERE id = :id")
     suspend fun setCategoryArchived(id: String, archived: Boolean, now: Long = System.currentTimeMillis())
-    @Query("SELECT * FROM expenses WHERE deletedAt IS NULL ORDER BY expenseDate DESC, updatedAt DESC") fun activeExpenses(): Flow<List<ExpenseEntity>>
+    @Query("SELECT * FROM expenses WHERE deletedAt IS NULL ORDER BY createdAt DESC, id DESC") fun activeExpenses(): Flow<List<ExpenseEntity>>
     @Query("SELECT * FROM expenses") suspend fun allExpensesForSync(): List<ExpenseEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertCreditCard(card: CreditCardEntity)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertCreditCardPayment(payment: CreditCardPaymentEntity)

@@ -7,7 +7,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class, MonthlyBudgetEntity::class, RecurringExpenseEntity::class, RecurringOccurrenceEntity::class], version = 6, exportSchema = false)
+@Database(entities = [CategoryEntity::class, ExpenseEntity::class, CreditCardEntity::class, CreditCardPaymentEntity::class, MonthlyBudgetEntity::class, RecurringExpenseEntity::class, RecurringOccurrenceEntity::class], version = 7, exportSchema = false)
 abstract class FinanceDatabase : RoomDatabase() {
     abstract fun dao(): FinanceDao
     companion object {
@@ -19,6 +19,7 @@ abstract class FinanceDatabase : RoomDatabase() {
                 .addMigrations(MIGRATION_3_4)
                 .addMigrations(MIGRATION_4_5)
                 .addMigrations(MIGRATION_5_6)
+                .addMigrations(MIGRATION_6_7)
                 .build().also { instance = it }
         }
 
@@ -107,6 +108,13 @@ abstract class FinanceDatabase : RoomDatabase() {
                     )"""
                 )
                 db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_recurring_occurrences_recurrenceId_occurrenceDate ON recurring_occurrences(recurrenceId, occurrenceDate)")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE expenses ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE expenses SET createdAt = updatedAt WHERE createdAt = 0")
             }
         }
     }
